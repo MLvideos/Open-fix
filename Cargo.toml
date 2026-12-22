@@ -1,0 +1,7 @@
+[package]
+name = "open-fix"
+version = "0.1.0"
+edition = "2021"
+description = "Open Fix: automatic security checks for C++ and Rust projects, with community help"
+
+[dependencies]
