@@ -203,10 +203,17 @@ fn scan_file(path: &Path, root: &Path, findings: &mut Vec<Finding>) {
         return;
     };
     let ext = extension_of(path);
+    let rel_path = path.strip_prefix(root).unwrap_or(path).to_path_buf();
+    findings.extend(scan_content(&content, &ext, &rel_path));
+}
+
+/// Проверка текста одного файла. Отдельная функция, чтобы её можно было тестировать.
+fn scan_content(content: &str, ext: &str, rel_path: &Path) -> Vec<Finding> {
+    let mut findings = Vec::new();
     for (index, line) in content.lines().enumerate() {
         let lowered = line.to_lowercase();
         for rule in RULES {
-            if !rule.extensions.is_empty() && !rule.extensions.contains(&ext.as_str()) {
+            if !rule.extensions.is_empty() && !rule.extensions.contains(&ext) {
                 continue;
             }
             let hit = rule
@@ -216,7 +223,7 @@ fn scan_file(path: &Path, root: &Path, findings: &mut Vec<Finding>) {
             if hit {
                 findings.push(Finding {
                     level: rule.level,
-                    path: path.strip_prefix(root).unwrap_or(path).to_path_buf(),
+                    path: rel_path.to_path_buf(),
                     line: index + 1,
                     description: rule.description,
                     advice: rule.advice,
@@ -224,6 +231,7 @@ fn scan_file(path: &Path, root: &Path, findings: &mut Vec<Finding>) {
             }
         }
     }
+    findings
 }
 
 fn scan_dir(dir: &Path, root: &Path, findings: &mut Vec<Finding>) {
@@ -277,4 +285,68 @@ fn main() -> ExitCode {
         println!("       Совет: {}", finding.advice);
     }
     ExitCode::from(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scan(code: &str, ext: &str) -> Vec<Finding> {
+        scan_content(code, ext, Path::new("test"))
+    }
+
+    #[test]
+    fn finds_dangerous_cpp_functions() {
+        let findings = scan("strcpy(buf, input);\nsystem(cmd);", "cpp");
+        assert_eq!(findings.len(), 2);
+        assert!(findings.iter().all(|f| f.level == "HIGH"));
+    }
+
+    #[test]
+    fn finds_rust_unsafe_and_unwrap() {
+        let code = "unsafe { ptr.read() }\nlet value = result.unwrap();";
+        let findings = scan(code, "rs");
+        assert_eq!(findings.len(), 2);
+    }
+
+    #[test]
+    fn finds_hardcoded_secret_in_any_file() {
+        let findings = scan("password = \"hunter2\"", "cpp");
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].line, 1);
+    }
+
+    #[test]
+    fn finds_private_key() {
+        let findings = scan("-----BEGIN PRIVATE KEY-----", "txt");
+        assert!(!findings.is_empty());
+    }
+
+    #[test]
+    fn finds_wildcard_dependency() {
+        let findings = scan("[dependencies]\nserde = \"*\"", "toml");
+        assert_eq!(findings.len(), 1);
+    }
+
+    #[test]
+    fn clean_code_has_no_findings() {
+        let cpp = "std::string name = read_name();\nstd::cout << name;";
+        assert!(scan(cpp, "cpp").is_empty());
+        let rust = "fn main() {\n    let name = read_name();\n    println!(\"{name}\");\n}";
+        assert!(scan(rust, "rs").is_empty());
+    }
+
+    #[test]
+    fn cpp_rules_do_not_fire_on_rust_files() {
+        // strcpy в .rs — не C++ правило, срабатывать не должно.
+        assert!(scan("let s = \"strcpy(\";", "rs").is_empty());
+    }
+
+    #[test]
+    fn reports_correct_line_numbers() {
+        let code = "int ok = 1;\nint also_ok = 2;\ngets(buf);";
+        let findings = scan(code, "cpp");
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].line, 3);
+    }
 }
