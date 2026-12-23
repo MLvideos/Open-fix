@@ -255,20 +255,73 @@ fn scan_dir(dir: &Path, root: &Path, findings: &mut Vec<Finding>) {
     }
 }
 
+/// Экранирование строки для JSON без внешних библиотек.
+fn json_escape(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '"' => escaped.push_str("\\\""),
+            '\\' => escaped.push_str("\\\\"),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            '\t' => escaped.push_str("\\t"),
+            ch if (ch as u32) < 0x20 => {
+                escaped.push_str(&format!("\\u{:04x}", ch as u32));
+            }
+            ch => escaped.push(ch),
+        }
+    }
+    escaped
+}
+
+fn print_json(findings: &[Finding]) {
+    println!("{{");
+    println!("  \"count\": {},", findings.len());
+    println!("  \"findings\": [");
+    for (index, finding) in findings.iter().enumerate() {
+        let comma = if index + 1 < findings.len() { "," } else { "" };
+        println!("    {{");
+        println!("      \"level\": \"{}\",", json_escape(finding.level));
+        println!(
+            "      \"file\": \"{}\",",
+            json_escape(&finding.path.to_string_lossy())
+        );
+        println!("      \"line\": {},", finding.line);
+        println!(
+            "      \"description\": \"{}\",",
+            json_escape(finding.description)
+        );
+        println!("      \"advice\": \"{}\"", json_escape(finding.advice));
+        println!("    }}{comma}");
+    }
+    println!("  ]");
+    println!("}}");
+}
+
 fn main() -> ExitCode {
-    let args: Vec<String> = env::args().collect();
-    if args.len() != 2 {
+    let args: Vec<String> = env::args().skip(1).collect();
+    let json = args.iter().any(|arg| arg == "--json");
+    let paths: Vec<&String> = args.iter().filter(|arg| *arg != "--json").collect();
+    if paths.len() != 1 {
         println!("Open Fix: проверка C++ и Rust проектов на проблемы безопасности");
-        println!("Использование: open-fix /путь/к/проекту");
+        println!("Использование: open-fix [--json] /путь/к/проекту");
         return ExitCode::from(2);
     }
-    let root = PathBuf::from(&args[1]);
+    let root = PathBuf::from(paths[0]);
     if !root.is_dir() {
         println!("Папка не найдена: {}", root.display());
         return ExitCode::from(2);
     }
     let mut findings = Vec::new();
     scan_dir(&root, &root, &mut findings);
+    if json {
+        print_json(&findings);
+        return if findings.is_empty() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::from(1)
+        };
+    }
     if findings.is_empty() {
         println!("Open Fix: явных проблем не нашёл. Хорошая работа!");
         return ExitCode::SUCCESS;
@@ -340,6 +393,11 @@ mod tests {
     fn cpp_rules_do_not_fire_on_rust_files() {
         // strcpy в .rs — не C++ правило, срабатывать не должно.
         assert!(scan("let s = \"strcpy(\";", "rs").is_empty());
+    }
+
+    #[test]
+    fn json_escape_handles_quotes_and_newlines() {
+        assert_eq!(json_escape("a\"b\nc\\d"), "a\\\"b\\nc\\\\d");
     }
 
     #[test]
