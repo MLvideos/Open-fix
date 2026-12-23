@@ -106,6 +106,77 @@ const RULES: &[Rule] = &[
         description: "Запуск оболочки — риск внедрения команд",
         advice: "Запускай программу напрямую и передавай аргументы через .arg().",
     },
+    // --- Новые правила ---
+    Rule {
+        level: "HIGH",
+        extensions: ALL,
+        markers: &["-----BEGIN", "PRIVATE KEY-----", "AKIA"],
+        description: "Похоже на приватный ключ или ключ доступа в репозитории",
+        advice: "Срочно убери ключ из кода, отзови его и выпусти новый: попавший в git секрет считается скомпрометированным.",
+    },
+    Rule {
+        level: "HIGH",
+        extensions: CPP,
+        markers: &["scanf(", "sscanf(", "fscanf("],
+        description: "scanf без ограничения длины может переполнить буфер",
+        advice: "Указывай максимальную ширину поля, например %63s, или читай через std::string и std::getline.",
+    },
+    Rule {
+        level: "MEDIUM",
+        extensions: CPP,
+        markers: &["memcpy(", "memmove(", "alloca("],
+        description: "Ручная работа с памятью: легко ошибиться с размером буфера",
+        advice: "Проверяй размер источника и приёмника; где можно, используй std::copy и контейнеры.",
+    },
+    Rule {
+        level: "MEDIUM",
+        extensions: CPP,
+        markers: &["reinterpret_cast<", "const_cast<"],
+        description: "Опасное приведение типов в обход проверок компилятора",
+        advice: "Убедись, что приведение действительно нужно, и оставь комментарий, почему оно безопасно.",
+    },
+    Rule {
+        level: "HIGH",
+        extensions: CPP,
+        markers: &["\"SELECT ", "\"INSERT INTO", "\"DELETE FROM", "\"UPDATE "],
+        description: "Похоже на SQL-запрос в коде: проверь, нет ли склейки с данными пользователя",
+        advice: "Используй параметризованные запросы (prepared statements), а не склейку строк.",
+    },
+    Rule {
+        level: "LOW",
+        extensions: RUST,
+        markers: &["panic!(", "todo!(", "unimplemented!("],
+        description: "panic!/todo! уронит программу, если дойдёт до этого места",
+        advice: "Для ошибок, которые могут случиться на живых данных, возвращай Result вместо паники.",
+    },
+    Rule {
+        level: "MEDIUM",
+        extensions: RUST,
+        markers: &["static mut", "Box::leak", "mem::forget"],
+        description: "Глобальное изменяемое состояние или утечка памяти",
+        advice: "Предпочитай OnceLock/Mutex для глобального состояния и обычное владение вместо leak/forget.",
+    },
+    Rule {
+        level: "MEDIUM",
+        extensions: RUST,
+        markers: &["remove_dir_all", "remove_file"],
+        description: "Удаление файлов: проверь, что путь не приходит от пользователя",
+        advice: "Проверяй путь перед удалением и не давай выйти за пределы рабочей папки (../).",
+    },
+    Rule {
+        level: "LOW",
+        extensions: RUST,
+        markers: &["dbg!(", "println!(\"password", "println!(\"token"],
+        description: "Отладочный вывод может утечь в логи вместе с секретами",
+        advice: "Убирай dbg! перед релизом и никогда не печатай пароли и токены.",
+    },
+    Rule {
+        level: "MEDIUM",
+        extensions: &["toml"],
+        markers: &["version = \"*\"", "= \"*\""],
+        description: "Зависимость с любой версией (*): завтра может приехать что угодно",
+        advice: "Укажи конкретную версию зависимости и обновляй её осознанно.",
+    },
 ];
 
 const SKIP_DIRS: &[&str] = &[".git", "target", "node_modules", "build", ".idea"];
