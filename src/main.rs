@@ -177,11 +177,113 @@ const RULES: &[Rule] = &[
         description: "Зависимость с любой версией (*): завтра может приехать что угодно",
         advice: "Укажи конкретную версию зависимости и обновляй её осознанно.",
     },
+    // --- Секреты, админки и ключи ---
+    Rule {
+        level: "HIGH",
+        extensions: ALL,
+        markers: &["ghp_", "github_pat_", "xoxb-", "sk-proj-", "bearer "],
+        description: "Похоже на настоящий токен доступа в коде",
+        advice: "Отзови токен, выпусти новый и храни его в переменной окружения, а не в репозитории.",
+    },
+    Rule {
+        level: "HIGH",
+        extensions: ALL,
+        markers: &[
+            "admin123",
+            "changeme",
+            "letmein",
+            "default_password",
+            "admin_password",
+            "root_password",
+        ],
+        description: "Похоже на пароль администратора по умолчанию или сохранённый админ-пароль",
+        advice: "Смени пароль по умолчанию и не храни админ-пароли в коде и конфигах в репозитории.",
+    },
+    Rule {
+        level: "MEDIUM",
+        extensions: ALL,
+        markers: &["jwt_secret", "session_secret", "encryption_key", "private_key ="],
+        description: "Секретный ключ записан прямо в коде или конфиге",
+        advice: "Перенеси ключ в переменную окружения или секретное хранилище.",
+    },
+    // --- SQL-инъекции ---
+    Rule {
+        level: "HIGH",
+        extensions: RUST,
+        markers: &[
+            "format!(\"select",
+            "format!(\"insert",
+            "format!(\"update",
+            "format!(\"delete",
+            "query(&format!",
+            "execute(&format!",
+        ],
+        description: "SQL-запрос собран через format! — классическая SQL-инъекция",
+        advice: "Используй параметры запроса (? или $1) вместо подстановки значений в строку.",
+    },
+    Rule {
+        level: "HIGH",
+        extensions: CPP,
+        markers: &["sprintf(query", "sprintf(sql", "strcat(query", "strcat(sql"],
+        description: "SQL-запрос собирается склейкой строк — риск SQL-инъекции",
+        advice: "Используй prepared statements с параметрами вместо сборки запроса вручную.",
+    },
+    // --- Сеть и шифрование ---
+    Rule {
+        level: "HIGH",
+        extensions: ALL,
+        markers: &[
+            "danger_accept_invalid_certs",
+            "ssl_verifypeer, false",
+            "ssl_verifypeer,false",
+            "insecureskipverify",
+            "verify=false",
+            "verify = false",
+        ],
+        description: "Отключена проверка TLS-сертификата: соединение можно подменить",
+        advice: "Включи проверку сертификата; для тестов используй свой тестовый сертификат.",
+    },
+    Rule {
+        level: "MEDIUM",
+        extensions: ALL,
+        markers: &["md5::", "sha1::", "des_", "rc4", "ecb"],
+        description: "Слабое или устаревшее шифрование/хеширование",
+        advice: "Для паролей — Argon2/bcrypt, для шифрования — AES-GCM или ChaCha20-Poly1305.",
+    },
+    Rule {
+        level: "MEDIUM",
+        extensions: ALL,
+        markers: &["../", "..\\"],
+        description: "Путь с ../ в коде: проверь, нельзя ли выйти за пределы папки",
+        advice: "Если путь зависит от пользователя, нормализуй его и проверяй, что он внутри разрешённой папки.",
+    },
+    // --- Опасные места по языкам ---
+    Rule {
+        level: "MEDIUM",
+        extensions: CPP,
+        markers: &["printf(user", "printf(input", "fprintf(stdout, user"],
+        description: "Пользовательская строка как формат printf — уязвимость форматной строки",
+        advice: "Печатай так: printf(\"%s\", user_input), а не printf(user_input).",
+    },
+    Rule {
+        level: "MEDIUM",
+        extensions: RUST,
+        markers: &["env::var(\"password", "env::args().nth(1).unwrap"],
+        description: "Пароль или аргумент берётся без проверки",
+        advice: "Проверяй входные данные и не передавай пароли аргументами командной строки: их видно в списке процессов.",
+    },
+    Rule {
+        level: "LOW",
+        extensions: ALL,
+        markers: &["todo: security", "fixme: security", "xxx: security", "hack:"],
+        description: "Пометка о незакрытой проблеме безопасности",
+        advice: "Заведи задачу и закрой её до релиза, такие пометки любят забывать.",
+    },
 ];
 
 const SKIP_DIRS: &[&str] = &[".git", "target", "node_modules", "build", ".idea"];
 const TEXT_EXTENSIONS: &[&str] = &[
-    "cpp", "cc", "cxx", "hpp", "hh", "h", "rs", "toml", "md", "txt", "cfg", "ini",
+    "cpp", "cc", "cxx", "hpp", "hh", "h", "rs", "toml", "md", "txt", "cfg", "ini", "env",
 ];
 
 struct Finding {
@@ -249,7 +351,9 @@ fn scan_dir(dir: &Path, root: &Path, findings: &mut Vec<Finding>) {
                 }
             }
             scan_dir(&path, root, findings);
-        } else if TEXT_EXTENSIONS.contains(&extension_of(&path).as_str()) {
+        } else if TEXT_EXTENSIONS.contains(&extension_of(&path).as_str())
+            || path.file_name().map(|n| n == ".env").unwrap_or(false)
+        {
             scan_file(&path, root, findings);
         }
     }
@@ -469,6 +573,25 @@ mod tests {
     #[test]
     fn json_escape_handles_quotes_and_newlines() {
         assert_eq!(json_escape("a\"b\nc\\d"), "a\\\"b\\nc\\\\d");
+    }
+
+    #[test]
+    fn finds_sql_injection_via_format() {
+        let code = "let q = format!(\"SELECT * FROM users WHERE id={}\", id);";
+        let findings = scan(code, "rs");
+        assert!(findings.iter().any(|f| f.description.contains("SQL")));
+    }
+
+    #[test]
+    fn finds_default_admin_password_and_tokens() {
+        assert!(!scan("let p = \"admin123\";", "rs").is_empty());
+        assert!(!scan("token = \"ghp_1234567890abcdef\";", "cpp").is_empty());
+    }
+
+    #[test]
+    fn finds_disabled_tls_verification() {
+        let code = "let client = builder.danger_accept_invalid_certs(true);";
+        assert!(!scan(code, "rs").is_empty());
     }
 
     #[test]
