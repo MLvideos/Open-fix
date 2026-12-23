@@ -461,26 +461,165 @@ fn print_tui(findings: &[Finding], root: &Path) {
     let _ = std::io::stdin().read_line(&mut line);
 }
 
+/// Достать читаемые строки из бинарного файла (.exe, .dll, .so).
+/// Это не настоящий декомпилятор, а анализ строк, как команда `strings`.
+fn extract_strings(bytes: &[u8]) -> Vec<String> {
+    let mut strings = Vec::new();
+    let mut current = String::new();
+    for &byte in bytes {
+        if (0x20..0x7f).contains(&byte) {
+            current.push(byte as char);
+        } else {
+            if current.chars().count() >= 4 {
+                strings.push(std::mem::take(&mut current));
+            } else {
+                current.clear();
+            }
+        }
+    }
+    if current.chars().count() >= 4 {
+        strings.push(current);
+    }
+    strings
+}
+
+fn is_binary_file(path: &Path) -> bool {
+    matches!(
+        extension_of(path).as_str(),
+        "exe" | "dll" | "so" | "dylib" | "bin" | "elf" | "o" | "a"
+    )
+}
+
+/// Просканировать папку проекта или один файл (включая .exe).
+fn scan_path(root: &Path) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    if root.is_dir() {
+        scan_dir(root, root, &mut findings);
+    } else if is_binary_file(root) {
+        if let Ok(bytes) = fs::read(root) {
+            let strings = extract_strings(&bytes);
+            let joined = strings.join("\n");
+            let name = root
+                .file_name()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| root.to_path_buf());
+            // Строки из бинарника проверяем правилами C++ и общими:
+            // там видны имена опасных функций, адреса, ключи и команды.
+            findings.extend(scan_content(&joined, "cpp", &name));
+        }
+    } else {
+        let parent = root.parent().unwrap_or(Path::new("."));
+        scan_file(root, parent, &mut findings);
+    }
+    findings
+}
+
+fn print_panel(title: &str, lines: &[String]) {
+    const WIDTH: usize = 70;
+    print!("\x1b[2J\x1b[H\x1b[40;37m");
+    let noise: String = "░▒▓▒░ ".repeat(12);
+    println!("╭{}╮", "─".repeat(WIDTH));
+    println!("│{}│", fit(&noise, WIDTH));
+    println!("│{}│", fit(&format!("  {title}"), WIDTH));
+    println!("│{}│", fit(&noise, WIDTH));
+    println!("├{}┤", "─".repeat(WIDTH));
+    for line in lines {
+        println!("│{}│", fit(&format!("  {line}"), WIDTH));
+    }
+    println!("╰{}╯", "─".repeat(WIDTH));
+    print!("\x1b[0m");
+}
+
+/// Интерактивная терминальная оболочка: список находок, детали и советы.
+fn run_gui(findings: &[Finding], root: &Path) {
+    loop {
+        let mut lines = vec![
+            format!("Файл/проект: {}", root.display()),
+            format!("Найдено проблем: {}", findings.len()),
+            String::new(),
+        ];
+        if findings.is_empty() {
+            lines.push("✓ Явных проблем не найдено. Хорошая работа!".to_string());
+        }
+        for (index, finding) in findings.iter().enumerate() {
+            lines.push(format!(
+                "{}. [{}] {}:{} — {}",
+                index + 1,
+                finding.level,
+                finding.path.display(),
+                finding.line,
+                finding.description
+            ));
+        }
+        lines.push(String::new());
+        lines.push("Введи номер находки, чтобы увидеть, как исправить.".to_string());
+        lines.push("q — выйти".to_string());
+        print_panel("OPEN FIX — GUI", &lines);
+        print!("> ");
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
+        let mut input = String::new();
+        if std::io::stdin().read_line(&mut input).unwrap_or(0) == 0 {
+            break;
+        }
+        let input = input.trim();
+        if input == "q" || input == "й" {
+            break;
+        }
+        if let Ok(number) = input.parse::<usize>() {
+            if number >= 1 && number <= findings.len() {
+                let finding = &findings[number - 1];
+                let detail = vec![
+                    format!("[{}] {}", finding.level, finding.description),
+                    format!("Где: {}:{}", finding.path.display(), finding.line),
+                    String::new(),
+                    "Что не так:".to_string(),
+                    finding.description.to_string(),
+                    String::new(),
+                    "Как исправить:".to_string(),
+                    finding.advice.to_string(),
+                    String::new(),
+                    "Enter — назад к списку".to_string(),
+                ];
+                print_panel(&format!("Находка {number}"), &detail);
+                let mut back = String::new();
+                if std::io::stdin().read_line(&mut back).unwrap_or(0) == 0 {
+                    break;
+                }
+            }
+        }
+    }
+    println!("Пока! 🦀");
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let json = args.iter().any(|arg| arg == "--json");
     let tui = args.iter().any(|arg| arg == "--tui");
+    let gui = args.iter().any(|arg| arg == "--gui");
     let paths: Vec<&String> = args
         .iter()
-        .filter(|arg| *arg != "--json" && *arg != "--tui")
+        .filter(|arg| *arg != "--json" && *arg != "--tui" && *arg != "--gui")
         .collect();
     if paths.len() != 1 {
         println!("Open Fix: проверка C++ и Rust проектов на проблемы безопасности");
-        println!("Использование: open-fix [--json | --tui] /путь/к/проекту");
+        println!("Использование: open-fix [--json | --tui | --gui] /путь/к/проекту-или-файлу.exe");
         return ExitCode::from(2);
     }
     let root = PathBuf::from(paths[0]);
-    if !root.is_dir() {
-        println!("Папка не найдена: {}", root.display());
+    if !root.exists() {
+        println!("Путь не найден: {}", root.display());
         return ExitCode::from(2);
     }
-    let mut findings = Vec::new();
-    scan_dir(&root, &root, &mut findings);
+    let findings = scan_path(&root);
+    if gui {
+        run_gui(&findings, &root);
+        return if findings.is_empty() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::from(1)
+        };
+    }
     if json {
         print_json(&findings);
         return if findings.is_empty() {
@@ -592,6 +731,15 @@ mod tests {
     fn finds_disabled_tls_verification() {
         let code = "let client = builder.danger_accept_invalid_certs(true);";
         assert!(!scan(code, "rs").is_empty());
+    }
+
+    #[test]
+    fn extract_strings_finds_readable_text_in_binary() {
+        let bytes = b"\x00\x01hello world\x00\xffpassword = secret\x00ab\x00";
+        let strings = extract_strings(bytes);
+        assert!(strings.iter().any(|s| s == "hello world"));
+        assert!(strings.iter().any(|s| s.contains("password")));
+        assert!(!strings.iter().any(|s| s == "ab"));
     }
 
     #[test]
