@@ -298,13 +298,76 @@ fn print_json(findings: &[Finding]) {
     println!("}}");
 }
 
+/// Обрезать или дополнить строку до заданной ширины (в символах).
+fn fit(text: &str, width: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() > width {
+        let mut cut: String = chars[..width.saturating_sub(1)].iter().collect();
+        cut.push('…');
+        cut
+    } else {
+        let mut padded = text.to_string();
+        padded.push_str(&" ".repeat(width - chars.len()));
+        padded
+    }
+}
+
+/// Терминальная версия: чёрно-белая тема, скруглённые рамки, немного «шума».
+fn print_tui(findings: &[Finding], root: &Path) {
+    const WIDTH: usize = 70;
+    // Чёрный фон, белый текст; в конце сбрасываем цвета.
+    print!("\x1b[2J\x1b[H\x1b[40;37m");
+    let noise: String = "░▒▓▒░ ".repeat(12);
+    println!("╭{}╮", "─".repeat(WIDTH));
+    println!("│{}│", fit(&noise, WIDTH));
+    println!("│{}│", fit("  OPEN FIX — проверка безопасности", WIDTH));
+    println!(
+        "│{}│",
+        fit(&format!("  Проект: {}", root.display()), WIDTH)
+    );
+    println!("│{}│", fit(&noise, WIDTH));
+    println!("├{}┤", "─".repeat(WIDTH));
+    if findings.is_empty() {
+        println!("│{}│", fit("  ✓ Явных проблем не найдено. Хорошая работа!", WIDTH));
+    } else {
+        println!(
+            "│{}│",
+            fit(&format!("  Найдено проблем: {}", findings.len()), WIDTH)
+        );
+        println!("│{}│", fit("", WIDTH));
+        for finding in findings {
+            let head = format!(
+                "  [{}] {}:{}",
+                finding.level,
+                finding.path.display(),
+                finding.line
+            );
+            println!("│{}│", fit(&head, WIDTH));
+            println!("│{}│", fit(&format!("  {}", finding.description), WIDTH));
+            println!("│{}│", fit(&format!("  Совет: {}", finding.advice), WIDTH));
+            println!("│{}│", fit("", WIDTH));
+        }
+    }
+    println!("├{}┤", "─".repeat(WIDTH));
+    println!("│{}│", fit("  Enter — выйти", WIDTH));
+    println!("╰{}╯", "─".repeat(WIDTH));
+    print!("\x1b[0m");
+    // Ждём Enter, чтобы панель не закрылась сразу.
+    let mut line = String::new();
+    let _ = std::io::stdin().read_line(&mut line);
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let json = args.iter().any(|arg| arg == "--json");
-    let paths: Vec<&String> = args.iter().filter(|arg| *arg != "--json").collect();
+    let tui = args.iter().any(|arg| arg == "--tui");
+    let paths: Vec<&String> = args
+        .iter()
+        .filter(|arg| *arg != "--json" && *arg != "--tui")
+        .collect();
     if paths.len() != 1 {
         println!("Open Fix: проверка C++ и Rust проектов на проблемы безопасности");
-        println!("Использование: open-fix [--json] /путь/к/проекту");
+        println!("Использование: open-fix [--json | --tui] /путь/к/проекту");
         return ExitCode::from(2);
     }
     let root = PathBuf::from(paths[0]);
@@ -316,6 +379,14 @@ fn main() -> ExitCode {
     scan_dir(&root, &root, &mut findings);
     if json {
         print_json(&findings);
+        return if findings.is_empty() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::from(1)
+        };
+    }
+    if tui {
+        print_tui(&findings, &root);
         return if findings.is_empty() {
             ExitCode::SUCCESS
         } else {
@@ -398,6 +469,12 @@ mod tests {
     #[test]
     fn json_escape_handles_quotes_and_newlines() {
         assert_eq!(json_escape("a\"b\nc\\d"), "a\\\"b\\nc\\\\d");
+    }
+
+    #[test]
+    fn fit_pads_and_truncates() {
+        assert_eq!(fit("abc", 5), "abc  ");
+        assert_eq!(fit("abcdef", 4), "abc…");
     }
 
     #[test]
