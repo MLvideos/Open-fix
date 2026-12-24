@@ -11,6 +11,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+/// Язык интерфейса: русский по умолчанию, английский через --lang en.
+fn lang_en() -> bool {
+    env::var("OPEN_FIX_LANG").map(|v| v == "en").unwrap_or(false)
+}
+
+fn tr<'a>(ru: &'a str, en: &'a str) -> &'a str {
+    if lang_en() { en } else { ru }
+}
+
 struct Rule {
     level: &'static str,
     /// Расширения файлов, к которым применяется правило. Пустой список — ко всем.
@@ -483,14 +492,14 @@ fn grade(findings: &[Finding]) -> (char, u32) {
 fn grade_line(findings: &[Finding]) -> String {
     let (letter, score) = grade(findings);
     let verdict = match letter {
-        'A' => "отлично, так держать",
-        'B' => "хорошо, есть мелочи",
-        'C' => "средне, стоит починить",
-        'D' => "слабо, чинить срочно",
-        'E' => "плохо, много дыр",
-        _ => "катастрофа, всё чинить",
+        'A' => tr("отлично, так держать", "excellent, keep it up"),
+        'B' => tr("хорошо, есть мелочи", "good, minor issues"),
+        'C' => tr("средне, стоит починить", "average, worth fixing"),
+        'D' => tr("слабо, чинить срочно", "weak, fix urgently"),
+        'E' => tr("плохо, много дыр", "bad, many holes"),
+        _ => tr("катастрофа, всё чинить", "disaster, fix everything"),
     };
-    format!("Оценка: {letter} ({score}/100) — {verdict}")
+    format!("{}: {letter} ({score}/100) — {verdict}", tr("Оценка", "Grade"))
 }
 
 fn print_json(findings: &[Finding]) {
@@ -699,13 +708,13 @@ fn run_gui(findings: &[Finding], root: &Path) {
     let mut page = 0usize;
     loop {
         let mut lines = vec![
-            format!("Файл/проект: {}", root.display()),
-            format!("Найдено проблем: {}", findings.len()),
+            format!("{}: {}", tr("Файл/проект", "File/project"), root.display()),
+            format!("{}: {}", tr("Найдено проблем", "Problems found"), findings.len()),
             grade_line(findings),
             String::new(),
         ];
         if findings.is_empty() {
-            lines.push("✓ Явных проблем не найдено. Хорошая работа!".to_string());
+            lines.push(tr("✓ Явных проблем не найдено. Хорошая работа!", "✓ No obvious problems found. Good job!").to_string());
         }
         for (index, finding) in findings
             .iter()
@@ -723,9 +732,9 @@ fn run_gui(findings: &[Finding], root: &Path) {
             ));
         }
         lines.push(String::new());
-        lines.push(format!("Страница {}/{}", page + 1, pages));
-        lines.push("Номер — детали и как исправить. n — скролл вниз, p — вверх.".to_string());
-        lines.push("q — выйти".to_string());
+        lines.push(format!("{} {}/{}", tr("Страница", "Page"), page + 1, pages));
+        lines.push(tr("Номер — детали и как исправить. n — скролл вниз, p — вверх.", "Number = details and fix. n = scroll down, p = up.").to_string());
+        lines.push(tr("q — выйти", "q — quit").to_string());
         print_panel("OPEN FIX — GUI", &lines);
         print!("> ");
         use std::io::Write;
@@ -769,7 +778,7 @@ fn run_gui(findings: &[Finding], root: &Path) {
             }
         }
     }
-    println!("Пока! 🦀");
+    println!("{}", tr("Пока! 🦀", "Bye! 🦀"));
 }
 
 
@@ -807,6 +816,15 @@ const WEB_LESSONS: &[&str] = &[
     "Math.random предсказуем: для токенов только crypto.getRandomValues().",
 ];
 
+const SECURITY_LESSONS: &[&str] = &[
+    "Никогда не доверяй данным от пользователя: проверяй всё, что пришло снаружи.",
+    "Пароли хранят не как есть, а хешем Argon2/bcrypt с солью.",
+    "Секрет попал в Git — считай его украденным: отзови и выпусти новый.",
+    "Меньше прав — меньше вреда: программа и пользователь должны иметь минимум доступа.",
+    "Обновляй зависимости: старые библиотеки — известные дыры с готовыми эксплойтами.",
+    "Ошибка в сообщении пользователю не должна рассказывать внутренности системы.",
+];
+
 const ENGLISH_WORDS: &[(&str, &str)] = &[
     ("vulnerability", "уязвимость"),
     ("password", "пароль"),
@@ -824,6 +842,12 @@ const ENGLISH_WORDS: &[(&str, &str)] = &[
     ("session", "сессия (вход пользователя)"),
     ("header", "заголовок"),
     ("request", "запрос"),
+    ("attack", "атака"),
+    ("defense", "защита"),
+    ("leak", "утечка"),
+    ("update", "обновление"),
+    ("access", "доступ"),
+    ("trust", "доверие"),
 ];
 
 #[derive(Default)]
@@ -900,27 +924,35 @@ fn brain_learn(findings: &[Finding]) -> Brain {
 
 fn brain_tip(brain: &Brain) -> Option<String> {
     brain.seen.first().map(|(description, count)| {
-        format!("🧠 Маленький ИИ запомнил: чаще всего встречается «{description}» ({count} раз).")
+        if lang_en() {
+            format!("🧠 The little AI remembers: most common is \"{description}\" ({count} times).")
+        } else {
+            format!("🧠 Маленький ИИ запомнил: чаще всего встречается «{description}» ({count} раз).")
+        }
     })
 }
 
 fn print_brain() {
     let brain = brain_load();
-    println!("🧠 Маленький локальный ИИ Open Fix");
+    println!("{}", tr("🧠 Маленький локальный ИИ Open Fix", "🧠 The little local AI of Open Fix"));
     println!("Тетрадка: {}", brain_path().display());
-    println!("\nУроки C++ в его голове:");
+    println!("\n{}", tr("Уроки C++ в его голове:", "C++ lessons in its head:"));
     for lesson in CPP_LESSONS {
         println!("  • {lesson}");
     }
-    println!("\nУроки Rust:");
+    println!("\n{}", tr("Уроки Rust:", "Rust lessons:"));
     for lesson in RUST_LESSONS {
         println!("  • {lesson}");
     }
-    println!("\nУроки сайтов:");
+    println!("\n{}", tr("Уроки сайтов:", "Website lessons:"));
     for lesson in WEB_LESSONS {
         println!("  • {lesson}");
     }
-    println!("\nАнглийский, который он уже знает:");
+    println!("\n{}", tr("Уроки безопасности:", "Security lessons:"));
+    for lesson in SECURITY_LESSONS {
+        println!("  • {lesson}");
+    }
+    println!("\n{}", tr("Английский, который он уже знает:", "English words it already knows:"));
     for (english, translation) in ENGLISH_WORDS {
         println!("  • {english} — {translation}");
     }
@@ -1062,7 +1094,22 @@ fn scan_url(url: &str) -> Result<Vec<Finding>, String> {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = env::args().skip(1).collect();
+    let raw_args: Vec<String> = env::args().skip(1).collect();
+    // --lang en / --lang ru / --en : язык интерфейса
+    let mut args: Vec<String> = Vec::new();
+    let mut iter = raw_args.iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--lang" => {
+                if let Some(value) = iter.next() {
+                    env::set_var("OPEN_FIX_LANG", value);
+                }
+            }
+            "--en" => env::set_var("OPEN_FIX_LANG", "en"),
+            "--ru" => env::set_var("OPEN_FIX_LANG", "ru"),
+            _ => args.push(arg.clone()),
+        }
+    }
     let json = args.iter().any(|arg| arg == "--json");
     let tui = args.iter().any(|arg| arg == "--tui");
     let gui = args.iter().any(|arg| arg == "--gui");
@@ -1083,8 +1130,8 @@ fn main() -> ExitCode {
         .filter(|arg| *arg != "--json" && *arg != "--tui" && *arg != "--gui")
         .collect();
     if paths.len() != 1 {
-        println!("Open Fix: проверка C++ и Rust проектов на проблемы безопасности");
-        println!("Использование: open-fix [--json | --tui | --gui] /путь/к/проекту | файл.exe | https://сайт");
+        println!("{}", tr("Open Fix: проверка C++, Rust и сайтов на проблемы безопасности", "Open Fix: security checks for C++, Rust and websites"));
+        println!("{}", tr("Использование: open-fix [--lang en] [--json | --tui | --gui] /путь | файл.exe | https://сайт", "Usage: open-fix [--lang ru] [--json | --tui | --gui] /path | file.exe | https://site"));
         println!("             open-fix --brain | --teach \"word=перевод\"");
         return ExitCode::from(2);
     }
@@ -1099,7 +1146,7 @@ fn main() -> ExitCode {
         }
     } else {
         if !root.exists() {
-            println!("Путь не найден: {}", root.display());
+            println!("{}: {}", tr("Путь не найден", "Path not found"), root.display());
             return ExitCode::from(2);
         }
         scan_path(&root)
@@ -1130,11 +1177,11 @@ fn main() -> ExitCode {
         };
     }
     if findings.is_empty() {
-        println!("Open Fix: явных проблем не нашёл. Хорошая работа!");
+        println!("{}", tr("Open Fix: явных проблем не нашёл. Хорошая работа!", "Open Fix: no obvious problems found. Good job!"));
         println!("{}", grade_line(&findings));
         return ExitCode::SUCCESS;
     }
-    println!("Open Fix: найдено проблем — {}", findings.len());
+    println!("Open Fix: {} — {}", tr("найдено проблем", "problems found"), findings.len());
     println!("{}\n", grade_line(&findings));
     for finding in &findings {
         println!(
@@ -1144,7 +1191,7 @@ fn main() -> ExitCode {
             finding.line,
             finding.description
         );
-        println!("       Совет: {}", finding.advice);
+        println!("       {}: {}", tr("Совет", "Advice"), finding.advice);
     }
     if let Some(tip) = brain_tip(&brain) {
         println!("\n{tip}");
@@ -1296,6 +1343,14 @@ mod tests {
         assert_eq!(page_count(8, 8), 1);
         assert_eq!(page_count(9, 8), 2);
         assert_eq!(page_count(25, 4), 7);
+    }
+
+    #[test]
+    fn language_switch_works() {
+        env::set_var("OPEN_FIX_LANG", "en");
+        assert_eq!(tr("Оценка", "Grade"), "Grade");
+        env::set_var("OPEN_FIX_LANG", "ru");
+        assert_eq!(tr("Оценка", "Grade"), "Оценка");
     }
 
     #[test]
