@@ -686,6 +686,25 @@ const CPP_LESSONS: &[&str] = &[
     "SQL склейкой строк = SQL-инъекция. Нужны параметры запроса.",
 ];
 
+const RUST_LESSONS: &[&str] = &[
+    "unsafe — ты берёшь ответственность на себя: компилятор больше не проверяет память.",
+    "unwrap() на чужих данных = падение программы. Используй match или ?.",
+    "transmute меняет тип в обход правил: почти всегда есть безопасный способ.",
+    "static mut — гонки данных. Бери Mutex или AtomicUsize.",
+    "Команду shell не собирай из чужих строк: аргументы передавай отдельно.",
+    "Секреты не в код, а в переменные окружения. И никогда в Git.",
+];
+
+const WEB_LESSONS: &[&str] = &[
+    "XSS: чужие данные в innerHTML = чужой скрипт на твоей странице. Бери textContent.",
+    "eval() выполняет строку как код. Чужая строка там — это взлом.",
+    "Токен в localStorage украдёт любой XSS. Сессии — в httpOnly cookie.",
+    "Форма по http:// отправляет пароль открыто. Только https://.",
+    "CSP-заголовок запрещает чужие скрипты и сильно мешает XSS.",
+    "target=_blank без rel=noopener: чужая вкладка может подменить твою.",
+    "Math.random предсказуем: для токенов только crypto.getRandomValues().",
+];
+
 const ENGLISH_WORDS: &[(&str, &str)] = &[
     ("vulnerability", "уязвимость"),
     ("password", "пароль"),
@@ -695,6 +714,14 @@ const ENGLISH_WORDS: &[(&str, &str)] = &[
     ("permission", "разрешение / доступ"),
     ("warning", "предупреждение"),
     ("fix", "исправление / исправить"),
+    ("unsafe", "небезопасный"),
+    ("borrow", "заимствование (в Rust — ссылка без владения)"),
+    ("ownership", "владение (главная идея Rust)"),
+    ("script", "скрипт"),
+    ("cookie", "куки (данные сайта в браузере)"),
+    ("session", "сессия (вход пользователя)"),
+    ("header", "заголовок"),
+    ("request", "запрос"),
 ];
 
 #[derive(Default)]
@@ -781,6 +808,14 @@ fn print_brain() {
     println!("Тетрадка: {}", brain_path().display());
     println!("\nУроки C++ в его голове:");
     for lesson in CPP_LESSONS {
+        println!("  • {lesson}");
+    }
+    println!("\nУроки Rust:");
+    for lesson in RUST_LESSONS {
+        println!("  • {lesson}");
+    }
+    println!("\nУроки сайтов:");
+    for lesson in WEB_LESSONS {
         println!("  • {lesson}");
     }
     println!("\nАнглийский, который он уже знает:");
@@ -1001,6 +1036,14 @@ mod tests {
         let restored = brain_parse(&brain_serialize(&brain));
         assert_eq!(restored.seen[0].1, 3);
         assert_eq!(restored.words[0].0, "exploit");
+    }
+
+    #[test]
+    fn brain_has_lessons_for_cpp_rust_and_web() {
+        assert!(CPP_LESSONS.len() >= 5);
+        assert!(RUST_LESSONS.len() >= 5);
+        assert!(WEB_LESSONS.len() >= 5);
+        assert!(ENGLISH_WORDS.len() >= 10);
     }
 
     #[test]
