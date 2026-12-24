@@ -456,8 +456,48 @@ fn json_escape(text: &str) -> String {
     escaped
 }
 
+
+/// Оценка безопасности буквой A–F и баллами 0–100.
+/// HIGH отнимает 25, MEDIUM — 10, LOW — 3.
+fn grade(findings: &[Finding]) -> (char, u32) {
+    let mut score: i32 = 100;
+    for finding in findings {
+        score -= match finding.level {
+            "HIGH" => 25,
+            "MEDIUM" => 10,
+            _ => 3,
+        };
+    }
+    let score = score.clamp(0, 100) as u32;
+    let letter = match score {
+        90..=100 => 'A',
+        75..=89 => 'B',
+        60..=74 => 'C',
+        40..=59 => 'D',
+        20..=39 => 'E',
+        _ => 'F',
+    };
+    (letter, score)
+}
+
+fn grade_line(findings: &[Finding]) -> String {
+    let (letter, score) = grade(findings);
+    let verdict = match letter {
+        'A' => "отлично, так держать",
+        'B' => "хорошо, есть мелочи",
+        'C' => "средне, стоит починить",
+        'D' => "слабо, чинить срочно",
+        'E' => "плохо, много дыр",
+        _ => "катастрофа, всё чинить",
+    };
+    format!("Оценка: {letter} ({score}/100) — {verdict}")
+}
+
 fn print_json(findings: &[Finding]) {
+    let (letter, score) = grade(findings);
     println!("{{");
+    println!("  \"grade\": \"{letter}\",");
+    println!("  \"score\": {score},");
     println!("  \"count\": {},", findings.len());
     println!("  \"findings\": [");
     for (index, finding) in findings.iter().enumerate() {
@@ -494,49 +534,92 @@ fn fit(text: &str, width: usize) -> String {
     }
 }
 
+
+/// Короткая анимация шума при запуске (только в настоящем терминале).
+fn animate_intro() {
+    use std::io::{IsTerminal, Write};
+    if !std::io::stdout().is_terminal() {
+        return;
+    }
+    let frames = ["░▒▓█▓▒░", "▒▓█▓▒░▒", "▓█▓▒░▒▓", "█▓▒░▒▓█", "▓▒░▒▓█▓", "▒░▒▓█▓▒"];
+    for frame in frames {
+        print!("\x1b[2J\x1b[H\x1b[40;37m\n  {} OPEN FIX {}\x1b[0m", frame.repeat(3), frame.repeat(3));
+        let _ = std::io::stdout().flush();
+        std::thread::sleep(std::time::Duration::from_millis(90));
+    }
+}
+
+fn page_count(total: usize, per_page: usize) -> usize {
+    if total == 0 { 1 } else { total.div_ceil(per_page) }
+}
+
 /// Терминальная версия: чёрно-белая тема, скруглённые рамки, немного «шума».
 fn print_tui(findings: &[Finding], root: &Path) {
     const WIDTH: usize = 70;
-    // Чёрный фон, белый текст; в конце сбрасываем цвета.
-    print!("\x1b[2J\x1b[H\x1b[40;37m");
-    let noise: String = "░▒▓▒░ ".repeat(12);
-    println!("╭{}╮", "─".repeat(WIDTH));
-    println!("│{}│", fit(&noise, WIDTH));
-    println!("│{}│", fit("  OPEN FIX — проверка безопасности", WIDTH));
-    println!(
-        "│{}│",
-        fit(&format!("  Проект: {}", root.display()), WIDTH)
-    );
-    println!("│{}│", fit(&noise, WIDTH));
-    println!("├{}┤", "─".repeat(WIDTH));
-    if findings.is_empty() {
-        println!("│{}│", fit("  ✓ Явных проблем не найдено. Хорошая работа!", WIDTH));
-    } else {
+    const PER_PAGE: usize = 4;
+    animate_intro();
+    let pages = page_count(findings.len(), PER_PAGE);
+    let mut page = 0usize;
+    loop {
+        print!("\x1b[2J\x1b[H\x1b[40;37m");
+        let noise: String = "░▒▓▒░ ".repeat(12);
+        println!("╭{}╮", "─".repeat(WIDTH));
+        println!("│{}│", fit(&noise, WIDTH));
+        println!("│{}│", fit("  OPEN FIX — проверка безопасности", WIDTH));
+        println!("│{}│", fit(&format!("  Проект: {}", root.display()), WIDTH));
+        println!("│{}│", fit(&format!("  {}", grade_line(findings)), WIDTH));
+        println!("│{}│", fit(&noise, WIDTH));
+        println!("├{}┤", "─".repeat(WIDTH));
+        if findings.is_empty() {
+            println!("│{}│", fit("  ✓ Явных проблем не найдено. Хорошая работа!", WIDTH));
+        } else {
+            println!(
+                "│{}│",
+                fit(
+                    &format!(
+                        "  Найдено проблем: {}   Страница {}/{}",
+                        findings.len(),
+                        page + 1,
+                        pages
+                    ),
+                    WIDTH
+                )
+            );
+            println!("│{}│", fit("", WIDTH));
+            for finding in findings.iter().skip(page * PER_PAGE).take(PER_PAGE) {
+                let head = format!(
+                    "  [{}] {}:{}",
+                    finding.level,
+                    finding.path.display(),
+                    finding.line
+                );
+                println!("│{}│", fit(&head, WIDTH));
+                println!("│{}│", fit(&format!("  {}", finding.description), WIDTH));
+                println!("│{}│", fit(&format!("  Совет: {}", finding.advice), WIDTH));
+                println!("│{}│", fit("", WIDTH));
+            }
+        }
+        println!("├{}┤", "─".repeat(WIDTH));
         println!(
             "│{}│",
-            fit(&format!("  Найдено проблем: {}", findings.len()), WIDTH)
+            fit("  n — дальше (скролл)   p — назад   q — выйти", WIDTH)
         );
-        println!("│{}│", fit("", WIDTH));
-        for finding in findings {
-            let head = format!(
-                "  [{}] {}:{}",
-                finding.level,
-                finding.path.display(),
-                finding.line
-            );
-            println!("│{}│", fit(&head, WIDTH));
-            println!("│{}│", fit(&format!("  {}", finding.description), WIDTH));
-            println!("│{}│", fit(&format!("  Совет: {}", finding.advice), WIDTH));
-            println!("│{}│", fit("", WIDTH));
+        println!("╰{}╯", "─".repeat(WIDTH));
+        print!("\x1b[0m> ");
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
+        let mut input = String::new();
+        if std::io::stdin().read_line(&mut input).unwrap_or(0) == 0 {
+            break;
+        }
+        match input.trim() {
+            "n" | "т" | "" if page + 1 < pages => page += 1,
+            "p" | "з" if page > 0 => page -= 1,
+            "q" | "й" => break,
+            "" => break,
+            _ => {}
         }
     }
-    println!("├{}┤", "─".repeat(WIDTH));
-    println!("│{}│", fit("  Enter — выйти", WIDTH));
-    println!("╰{}╯", "─".repeat(WIDTH));
-    print!("\x1b[0m");
-    // Ждём Enter, чтобы панель не закрылась сразу.
-    let mut line = String::new();
-    let _ = std::io::stdin().read_line(&mut line);
 }
 
 /// Достать читаемые строки из бинарного файла (.exe, .dll, .so).
@@ -610,16 +693,26 @@ fn print_panel(title: &str, lines: &[String]) {
 
 /// Интерактивная терминальная оболочка: список находок, детали и советы.
 fn run_gui(findings: &[Finding], root: &Path) {
+    const PER_PAGE: usize = 8;
+    animate_intro();
+    let pages = page_count(findings.len(), PER_PAGE);
+    let mut page = 0usize;
     loop {
         let mut lines = vec![
             format!("Файл/проект: {}", root.display()),
             format!("Найдено проблем: {}", findings.len()),
+            grade_line(findings),
             String::new(),
         ];
         if findings.is_empty() {
             lines.push("✓ Явных проблем не найдено. Хорошая работа!".to_string());
         }
-        for (index, finding) in findings.iter().enumerate() {
+        for (index, finding) in findings
+            .iter()
+            .enumerate()
+            .skip(page * PER_PAGE)
+            .take(PER_PAGE)
+        {
             lines.push(format!(
                 "{}. [{}] {}:{} — {}",
                 index + 1,
@@ -630,7 +723,8 @@ fn run_gui(findings: &[Finding], root: &Path) {
             ));
         }
         lines.push(String::new());
-        lines.push("Введи номер находки, чтобы увидеть, как исправить.".to_string());
+        lines.push(format!("Страница {}/{}", page + 1, pages));
+        lines.push("Номер — детали и как исправить. n — скролл вниз, p — вверх.".to_string());
         lines.push("q — выйти".to_string());
         print_panel("OPEN FIX — GUI", &lines);
         print!("> ");
@@ -643,6 +737,14 @@ fn run_gui(findings: &[Finding], root: &Path) {
         let input = input.trim();
         if input == "q" || input == "й" {
             break;
+        }
+        if (input == "n" || input == "т") && page + 1 < pages {
+            page += 1;
+            continue;
+        }
+        if (input == "p" || input == "з") && page > 0 {
+            page -= 1;
+            continue;
         }
         if let Ok(number) = input.parse::<usize>() {
             if number >= 1 && number <= findings.len() {
@@ -826,6 +928,13 @@ fn print_brain() {
         println!("  • {english} — {translation} (научил ты)");
     }
     println!("\nНаучить новому слову: open-fix --teach \"exploit=эксплойт\"");
+    let conclusions: Vec<_> = brain.seen.iter().filter(|(_, count)| *count >= 2).collect();
+    if !conclusions.is_empty() {
+        println!("\nСвои выводы (сделал сам из сканов):");
+        for (description, count) in conclusions.iter().take(5) {
+            println!("  • «{description}» повторяется ({count} раз) — это привычка, её надо ломать первой.");
+        }
+    }
     if brain.seen.is_empty() {
         println!("\nПока он ничему не научился на коде: запусти скан проекта.");
     } else {
@@ -1022,9 +1131,11 @@ fn main() -> ExitCode {
     }
     if findings.is_empty() {
         println!("Open Fix: явных проблем не нашёл. Хорошая работа!");
+        println!("{}", grade_line(&findings));
         return ExitCode::SUCCESS;
     }
-    println!("Open Fix: найдено проблем — {}\n", findings.len());
+    println!("Open Fix: найдено проблем — {}", findings.len());
+    println!("{}\n", grade_line(&findings));
     for finding in &findings {
         println!(
             "[{}] {}:{} — {}",
@@ -1162,6 +1273,29 @@ mod tests {
         assert!(findings.iter().any(|f| f.description.contains("CSP")));
         assert!(findings.iter().any(|f| f.description.contains("HttpOnly")));
         assert!(findings.iter().any(|f| f.description.contains("clickjacking")));
+    }
+
+    #[test]
+    fn grade_goes_from_a_to_f() {
+        assert_eq!(grade(&[]), ('A', 100));
+        let finding = |level| Finding {
+            level,
+            path: PathBuf::from("x"),
+            line: 1,
+            description: "d",
+            advice: "a",
+        };
+        assert_eq!(grade(&[finding("MEDIUM")]).0, 'A'); // 90
+        assert_eq!(grade(&[finding("HIGH"), finding("HIGH")]).0, 'D'); // 50
+        assert_eq!(grade(&[finding("HIGH"), finding("HIGH"), finding("HIGH"), finding("HIGH")]), ('F', 0));
+    }
+
+    #[test]
+    fn page_count_for_scrolling() {
+        assert_eq!(page_count(0, 8), 1);
+        assert_eq!(page_count(8, 8), 1);
+        assert_eq!(page_count(9, 8), 2);
+        assert_eq!(page_count(25, 4), 7);
     }
 
     #[test]
