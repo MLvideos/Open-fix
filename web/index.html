@@ -1,127 +1,132 @@
 <!DOCTYPE html>
-<html lang="ru"><head><meta charset="utf-8">
+<html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Open Fix</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;background:#000;color:#fff;font-family:system-ui,sans-serif;padding:16px}
-body.light{background:#f4f4f6;color:#111}
-body.color{background:linear-gradient(135deg,#0b1026,#1d0b2e 55%,#06231f);color:#fff}
-.shell{display:grid;grid-template-columns:118px 1fr;border:5px solid currentColor;border-radius:42px;
-overflow:hidden;width:100%;min-height:calc(100vh - 32px);background:inherit}
-aside{border-right:5px solid currentColor;padding:22px 12px;display:flex;flex-direction:column;gap:14px;align-items:center}
-.logo{font-size:34px;margin-bottom:8px}
-aside button{width:88px;background:transparent;color:inherit;border:3px solid transparent;border-radius:24px;
-padding:12px 4px;cursor:pointer;font-size:15px;font-weight:700}
-aside button .icon{display:block;font-size:28px;margin-bottom:4px}
-aside button:hover{border-color:currentColor}
-aside button.active{border-color:currentColor;background:#fff;color:#000}
-body.light aside button.active{background:#111;color:#fff}
-body.color aside button.active{background:linear-gradient(135deg,#7c5cff,#00c2a8);color:#fff;border-color:transparent}
+:root{--bg:#08080a;--panel:#101014;--card:#16161c;--text:#f5f5f7;--muted:#a7a7b3;--line:#2a2a33;--accent:#fff;--accent-text:#000}
+body.light{--bg:#f4f4f6;--panel:#fff;--card:#fff;--text:#111116;--muted:#5c5c66;--line:#dddde3;--accent:#111116;--accent-text:#fff}
+body.color{--bg:#0b1026;--panel:#141433;--card:#1b1b42;--text:#f5f5ff;--muted:#b9b9d9;--line:#34346b;--accent:#7c5cff;--accent-text:#fff}
+body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
+.shell{display:grid;grid-template-columns:248px 1fr;min-height:100vh}
+aside{border-right:1px solid var(--line);padding:26px 18px;display:flex;flex-direction:column;gap:6px;background:var(--panel)}
+.brand{display:flex;align-items:center;gap:12px;padding:2px 10px 24px}
+.brand .logo{width:42px;height:42px;border:2px solid var(--text);border-radius:14px;display:grid;place-items:center;font-size:22px}
+.brand b{letter-spacing:3px;font-size:19px} .brand small{display:block;color:var(--muted);letter-spacing:0}
+aside button{display:flex;align-items:center;gap:13px;width:100%;text-align:left;background:transparent;color:var(--muted);
+border:0;border-radius:16px;padding:13px 14px;cursor:pointer;font-size:16px;font-weight:600}
+aside button .icon{width:26px;text-align:center;font-size:20px}
+aside button:hover{color:var(--text);background:var(--card)}
+aside button.active{background:var(--accent);color:var(--accent-text)}
 .spacer{flex:1}
-main{padding:28px 34px;min-width:0}
-.topbar{display:flex;align-items:center;gap:16px;margin-bottom:24px}
-.topbar h1{margin:0;letter-spacing:5px;font-size:32px} .noise{margin-left:auto;opacity:.85;font-size:20px}
+main{padding:30px 38px;min-width:0;max-width:1500px;width:100%;margin:0 auto}
+.topbar{display:flex;align-items:center;gap:18px;margin-bottom:28px}
+.topbar h1{margin:0;font-size:34px;letter-spacing:.5px}
+.topbar p{margin:4px 0 0;color:var(--muted)}
+.noise{margin-left:auto;color:var(--muted);letter-spacing:3px}
 .tab{display:none} .tab.open{display:block}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:28px;align-items:start}
-@media(max-width:900px){.grid{grid-template-columns:1fr} .shell{grid-template-columns:84px 1fr} aside button{width:64px;font-size:12px}}
-.panel{border:4px solid currentColor;border-radius:40px;padding:26px;min-height:460px}
-body.color .panel{border-color:#8f7bff;box-shadow:0 0 24px rgba(124,92,255,.35)}
-.panel h2{margin:0 0 18px;letter-spacing:2px}
-.card{border:3px solid currentColor;border-radius:30px;padding:16px 20px;margin-bottom:14px}
-body.color .card{border-color:#00c2a8}
-.grade{font-size:96px;font-weight:800;line-height:1}
-.bar{font-family:monospace;letter-spacing:2px;font-size:18px}
-.level{opacity:.75;font-family:monospace} .advice{opacity:.92} .context{opacity:.7}
-.tag{border:2px solid currentColor;border-radius:999px;padding:2px 10px;font-size:13px}
-.author{opacity:.7} h3{margin:6px 0}
-.works{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:18px}
-.setrow{display:flex;gap:12px;align-items:center;margin:16px 0;flex-wrap:wrap}
-.setrow button{background:transparent;color:inherit;border:3px solid currentColor;border-radius:999px;padding:9px 22px;cursor:pointer;font-size:16px;font-weight:700}
-code{border:2px solid currentColor;border-radius:10px;padding:2px 8px}
+.grid{display:grid;grid-template-columns:1fr 1.25fr;gap:24px;align-items:start}
+@media(max-width:980px){.grid{grid-template-columns:1fr} .shell{grid-template-columns:82px 1fr}
+aside button span.label{display:none} .brand div{display:none} main{padding:22px}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:30px;padding:28px}
+.panel h2{margin:0 0 18px;font-size:23px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:18px 20px;margin-bottom:14px}
+.grade{font-size:104px;font-weight:800;line-height:1}
+.bar{font-family:ui-monospace,monospace;letter-spacing:2px;font-size:17px;color:var(--muted)}
+.level{color:var(--muted);font-family:ui-monospace,monospace;font-size:14px}
+.advice{color:var(--text)} .context{color:var(--muted)}
+.tag{border:1px solid var(--line);border-radius:999px;padding:3px 11px;font-size:13px;color:var(--muted)}
+.author{color:var(--muted)} h3{margin:6px 0 8px}
+.works{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:18px}
+.setrow{display:flex;gap:12px;align-items:center;margin:18px 0;flex-wrap:wrap}
+.setrow button{background:transparent;color:var(--text);border:1px solid var(--line);border-radius:999px;
+padding:10px 22px;cursor:pointer;font-size:15px;font-weight:700}
+.setrow button:hover{border-color:var(--text)}
+code{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:3px 9px;font-family:ui-monospace,monospace}
+.stats{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px}
+.stats span{border:1px solid var(--line);border-radius:999px;padding:6px 14px;color:var(--muted)}
 </style></head><body>
 <div class="shell">
 <aside>
-<div class="logo">✿</div>
-<button class="active" onclick="showTab('code',this)"><span class="icon">&lt;/&gt;</span>Код</button>
-<button onclick="showTab('projects',this)"><span class="icon">🖥</span>Проекты</button>
-<button onclick="showTab('works',this)"><span class="icon">👤</span>Работы</button>
-<button onclick="showTab('banks',this)"><span class="icon">🏦</span>Банки</button>
-<button onclick="showTab('brain',this)"><span class="icon">🧠</span>ИИ</button>
+<div class="brand"><div class="logo">✿</div><div><b>OPEN FIX</b><small>security checks</small></div></div>
+<button class="active" onclick="showTab('code',this)"><span class="icon">&lt;/&gt;</span><span class="label">Code</span></button>
+<button onclick="showTab('projects',this)"><span class="icon">🖥</span><span class="label">Projects</span></button>
+<button onclick="showTab('works',this)"><span class="icon">👤</span><span class="label">Works</span></button>
+<button onclick="showTab('banks',this)"><span class="icon">🏦</span><span class="label">Banks</span></button>
+<button onclick="showTab('brain',this)"><span class="icon">🧠</span><span class="label">AI Brain</span></button>
 <div class="spacer"></div>
-<button onclick="cycleTheme()"><span class="icon">🎨</span>Тема</button>
-<button onclick="showTab('settings',this)"><span class="icon">⚙</span>Настройки</button>
+<button onclick="cycleTheme()"><span class="icon">🎨</span><span class="label">Theme</span></button>
+<button onclick="showTab('settings',this)"><span class="icon">⚙</span><span class="label">Settings</span></button>
 </aside>
 <main>
-<div class="topbar"><h1>OPEN FIX</h1><div class="noise">░▒▓▒░ ░▒▓▒░</div></div>
+<div class="topbar"><div><h1>Dashboard</h1><p>/tmp/openfix-clean</p></div><div class="noise">░▒▓▒░</div></div>
 
 <section id="tab-code" class="tab open"><div class="grid">
-<div class="panel"><h2>Проверка</h2>
+<div class="panel"><h2>Security grade</h2>
 <div class="grade">A</div>
 <p class="bar">[████████████████████] 100/100</p>
-<p>/tmp/openfix-clean</p>
-<p>HIGH: 0 · MEDIUM: 0 · LOW: 0 · всего проблем: 0</p>
+<div class="stats"><span>HIGH 0</span><span>MEDIUM 0</span><span>LOW 0</span><span>Total 0</span></div>
 </div>
-<div class="panel"><h2>Находки в коде</h2><article class="card"><h3>✓ Явных проблем не найдено</h3><p>Хорошая работа!</p></article></div>
+<div class="panel"><h2>Findings</h2><article class="card"><h3>✓ No obvious problems found</h3><p>Good job!</p></article></div>
 </div></section>
 
 <section id="tab-projects" class="tab"><div class="grid">
-<div class="panel"><h2>Проекты</h2>
-<p>Проверяй папку проекта, файл .exe или сайт по ссылке:</p>
-<p><code>open-fix --web путь/к/проекту</code></p>
+<div class="panel"><h2>Projects</h2>
+<p>Scan a project folder, an .exe file, or a website by URL:</p>
+<p><code>open-fix --web path/to/project</code></p>
 <p><code>open-fix --gui program.exe</code></p>
-<p><code>open-fix https://твой-сайт.example</code></p>
+<p><code>open-fix https://your-site.example</code></p>
 </div>
-<div class="panel"><h2>Поддерживается</h2>
+<div class="panel"><h2>Supported</h2>
 <p>C++ · Rust · Python · Go</p>
-<p>Сайты: HTML / JS / TS / PHP</p>
-<p>Оценка A–F, JSON, терминал, GUI и этот UI.</p>
+<p>Websites: HTML / JS / TS / PHP</p>
+<p>A–F grade, JSON, terminal UI, GUI and this web UI.</p>
 </div>
 </div></section>
 
 <section id="tab-works" class="tab">
-<h2>Работы: свои и чужие</h2>
-<p>Выставить свою: <code>open-fix --publish "Название" путь</code></p>
-<div class="works"><article class="card work"><div class="grade">A</div><h3>SafeChat</h3><p class="author">mira_dev · 94/100</p><p>Чат на Rust, секреты в окружении, CSP на месте.</p><span class="tag">сообщество</span></article><article class="card work"><div class="grade">D</div><h3>OldShop</h3><p class="author">boris · 45/100</p><p>Магазин на PHP, ищет помощь с SQL-инъекциями.</p><span class="tag">сообщество</span></article><article class="card work"><div class="grade">B</div><h3>PixelGame</h3><p class="author">anna.codes · 82/100</p><p>Игра на JS, починила XSS после проверки Open Fix.</p><span class="tag">сообщество</span></article></div>
+<h2>Works — yours and the community</h2>
+<p>Publish yours: <code>open-fix --publish "Title" path</code></p>
+<div class="works"><article class="card work"><div class="grade">A</div><h3>SafeChat</h3><p class="author">mira_dev · 94/100</p><p>Rust chat app, secrets in env, CSP in place.</p><span class="tag">community</span></article><article class="card work"><div class="grade">D</div><h3>OldShop</h3><p class="author">boris · 45/100</p><p>PHP shop looking for help with SQL injection.</p><span class="tag">community</span></article><article class="card work"><div class="grade">B</div><h3>PixelGame</h3><p class="author">anna.codes · 82/100</p><p>JS game, fixed XSS after an Open Fix scan.</p><span class="tag">community</span></article></div>
 </section>
 
 <section id="tab-banks" class="tab"><div class="grid">
-<div class="panel"><h2>🏦 Проверка банка</h2>
-<p>Проверь сайт банка так же, как любой сайт: заголовки, cookie, https.</p>
-<p><code>open-fix https://сайт-твоего-банка.example</code></p>
-<p>Оценка A–F покажет, насколько аккуратно банк настроил защиту сайта.</p>
-<p>Проверяй только публичную страницу, не вводи пароль на чужих сайтах.</p>
+<div class="panel"><h2>🏦 Check a bank website</h2>
+<p>Scan a bank website like any other site: security headers, cookies, HTTPS.</p>
+<p><code>open-fix https://your-bank.example</code></p>
+<p>The A–F grade shows how carefully the bank configured its website security.</p>
+<p>Only check the public page. Never enter your password on a site you do not trust.</p>
 </div>
-<div class="panel"><h2>Безопасность денег</h2>
-<article class="card"><h3>Фишинг</h3><p>Банк не просит пароль и коды из SMS в письмах и мессенджерах. Проверяй адрес сайта по буквам.</p></article>
-<article class="card"><h3>Двухфакторка</h3><p>Включи 2FA в приложении банка и отдельный пароль, не как везде.</p></article>
-<article class="card"><h3>https и замок</h3><p>Перед входом смотри, что адрес начинается с https:// и домен настоящий.</p></article>
+<div class="panel"><h2>Money safety</h2>
+<article class="card"><h3>Phishing</h3><p>A real bank never asks for your password or SMS codes by email or messenger. Check the domain letter by letter.</p></article>
+<article class="card"><h3>Two-factor authentication</h3><p>Turn on 2FA in your banking app and use a unique password.</p></article>
+<article class="card"><h3>HTTPS and the real domain</h3><p>Before signing in, make sure the address starts with https:// and the domain is genuine.</p></article>
 </div>
 </div></section>
 
 <section id="tab-brain" class="tab"><div class="grid">
-<div class="panel"><h2>🧠 Маленький ИИ</h2>
-<p>Уроки C++, Rust, сайтов, Python, Go и безопасности.</p>
-<p>Английский A1, A2, B1 и B2 — больше 350 слов.</p>
-<p>Понимает контекст кода: комментарии, заглушки, тесты, функции.</p>
+<div class="panel"><h2>🧠 The little AI</h2>
+<p>Lessons in C++, Rust, websites, Python, Go and security.</p>
+<p>English A1, A2, B1 and B2 — more than 350 words.</p>
+<p>Understands code context: comments, placeholders, tests, functions.</p>
 <p><code>open-fix --brain</code> · <code>open-fix --quiz</code> · <code>open-fix --word actually</code></p>
 </div>
-<div class="panel"><h2>Как он умнеет у всех</h2>
-<p>Знания лежат в файле <code>src/brain.rs</code>. Мы учим его новому,
-заливаем на GitHub — и он умнее сразу у каждого, кто скачал Open Fix.</p>
-<p>Личная тетрадка хозяина: <code>~/.open-fix-brain.txt</code></p>
+<div class="panel"><h2>Smarter for everyone</h2>
+<p>Its knowledge lives in <code>src/brain.rs</code>. We teach it something new,
+push to GitHub, and it gets smarter for everyone who downloaded Open Fix.</p>
+<p>Your personal notebook: <code>~/.open-fix-brain.txt</code></p>
 </div>
 </div></section>
 
 <section id="tab-settings" class="tab">
-<div class="panel"><h2>⚙ Настройки</h2>
-<div class="setrow"><span>Тема:</span>
-<button onclick="setTheme('')">Чёрная 🖤</button>
-<button onclick="setTheme('light')">Белая 🤍</button>
-<button onclick="setTheme('color')">Цветная 🌈</button></div>
-<div class="setrow"><span>Язык интерфейса программы:</span>
+<div class="panel"><h2>⚙ Settings</h2>
+<div class="setrow"><span>Theme:</span>
+<button onclick="setTheme('')">Black 🖤</button>
+<button onclick="setTheme('light')">White 🤍</button>
+<button onclick="setTheme('color')">Color 🌈</button></div>
+<div class="setrow"><span>Program language:</span>
 <code>open-fix --lang en</code><code>open-fix --lang ru</code></div>
-<div class="setrow"><span>Режимы:</span>
+<div class="setrow"><span>Modes:</span>
 <code>--gui</code><code>--tui</code><code>--web</code><code>--json</code></div>
 </div></section>
 </main>
@@ -136,8 +141,7 @@ function showTab(name, btn) {
 function setTheme(name) { document.body.className = name; }
 function cycleTheme() {
   var order = ['', 'light', 'color'];
-  var next = order[(order.indexOf(document.body.className) + 1) % order.length];
-  setTheme(next);
+  setTheme(order[(order.indexOf(document.body.className) + 1) % order.length]);
 }
 </script>
 </body></html>
