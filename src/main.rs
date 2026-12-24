@@ -34,6 +34,8 @@ const CPP: &[&str] = &["cpp", "cc", "cxx", "hpp", "hh", "h"];
 const RUST: &[&str] = &["rs"];
 const ALL: &[&str] = &[];
 const WEB: &[&str] = &["html", "htm", "js", "ts", "jsx", "tsx", "php"];
+const PYTHON: &[&str] = &["py"];
+const GO: &[&str] = &["go"];
 
 const RULES: &[Rule] = &[
     // --- Общие правила ---
@@ -353,12 +355,78 @@ const RULES: &[Rule] = &[
         description: "Форма или скрипт грузятся по http: данные можно перехватить и подменить",
         advice: "Используй только https:// для форм, скриптов и ссылок на своём сайте.",
     },
+    Rule {
+        level: "MEDIUM",
+        extensions: WEB,
+        markers: &["method=\"get\"", "method='get'"],
+        description: "Форма методом GET: данные попадут в адрес и историю браузера",
+        advice: "Для паролей и личных данных используй method=\"post\" и https.",
+    },
+    Rule {
+        level: "MEDIUM",
+        extensions: WEB,
+        markers: &["postmessage(", "__proto__"],
+        description: "postMessage или __proto__: проверь отправителя и загрязнение прототипа",
+        advice: "Проверяй event.origin и не сливай чужие объекты без очистки ключей.",
+    },
+    // --- Python ---
+    Rule {
+        level: "HIGH",
+        extensions: PYTHON,
+        markers: &["eval(", "exec(", "pickle.loads", "marshal.loads"],
+        description: "eval/exec/pickle выполняют чужой код или данные как код",
+        advice: "Не выполняй чужие данные. Для данных бери json, для выражений — ast.literal_eval.",
+    },
+    Rule {
+        level: "HIGH",
+        extensions: PYTHON,
+        markers: &["shell=true", "os.system(", "os.popen("],
+        description: "Команда shell из строки: чужие данные станут командами",
+        advice: "Запускай subprocess списком аргументов без shell=True.",
+    },
+    Rule {
+        level: "HIGH",
+        extensions: PYTHON,
+        markers: &["yaml.load(", "debug=true"],
+        description: "yaml.load без SafeLoader или Flask debug=True в проде",
+        advice: "Бери yaml.safe_load, а debug выключай вне разработки.",
+    },
+    Rule {
+        level: "MEDIUM",
+        extensions: PYTHON,
+        markers: &["hashlib.md5", "hashlib.sha1", "random.random", "input("],
+        description: "Слабый хеш, предсказуемый random или ввод без проверки",
+        advice: "Для паролей — hashlib.pbkdf2_hmac/argon2, для секретов — модуль secrets.",
+    },
+    // --- Go ---
+    Rule {
+        level: "HIGH",
+        extensions: GO,
+        markers: &["exec.command(\"sh\"", "exec.command(\"bash\"", "insecureskipverify: true"],
+        description: "Shell-команда или отключённая проверка TLS в Go",
+        advice: "Запускай программу напрямую с аргументами и не отключай проверку сертификата.",
+    },
+    Rule {
+        level: "MEDIUM",
+        extensions: GO,
+        markers: &["math/rand", "md5.new", "sha1.new", "fmt.sprintf(\"select"],
+        description: "Предсказуемый rand, слабый хеш или SQL через Sprintf",
+        advice: "Для секретов — crypto/rand, для SQL — параметры запроса (?).",
+    },
+    // --- Ещё секреты ---
+    Rule {
+        level: "HIGH",
+        extensions: ALL,
+        markers: &["akia", "mongodb://", "postgres://", "mysql://", "redis://:"],
+        description: "Похоже на ключ AWS или строку подключения к базе с паролем",
+        advice: "Убери из кода в переменные окружения и смени пароль/ключ, если он уже в Git.",
+    },
 ];
 
 const SKIP_DIRS: &[&str] = &[".git", "target", "node_modules", "build", ".idea"];
 const TEXT_EXTENSIONS: &[&str] = &[
     "cpp", "cc", "cxx", "hpp", "hh", "h", "rs", "toml", "md", "txt", "cfg", "ini", "env",
-    "html", "htm", "js", "ts", "jsx", "tsx", "php", "css",
+    "html", "htm", "js", "ts", "jsx", "tsx", "php", "css", "py", "go",
 ];
 
 struct Finding {
@@ -577,6 +645,16 @@ fn grade(findings: &[Finding]) -> (char, u32) {
     (letter, score)
 }
 
+fn counts_line(findings: &[Finding]) -> String {
+    let count = |level: &str| findings.iter().filter(|f| f.level == level).count();
+    format!(
+        "HIGH: {}   MEDIUM: {}   LOW: {}",
+        count("HIGH"),
+        count("MEDIUM"),
+        count("LOW")
+    )
+}
+
 fn grade_line(findings: &[Finding]) -> String {
     let (letter, score) = grade(findings);
     let verdict = match letter {
@@ -587,7 +665,9 @@ fn grade_line(findings: &[Finding]) -> String {
         'E' => tr("плохо, много дыр", "bad, many holes"),
         _ => tr("катастрофа, всё чинить", "disaster, fix everything"),
     };
-    format!("{}: {letter} ({score}/100) — {verdict}", tr("Оценка", "Grade"))
+    let filled = (score / 5) as usize;
+    let bar = format!("{}{}", "█".repeat(filled), "░".repeat(20 - filled));
+    format!("{}: {letter} ({score}/100) [{bar}] — {verdict}", tr("Оценка", "Grade"))
 }
 
 fn print_json(findings: &[Finding]) {
@@ -666,6 +746,7 @@ fn print_tui(findings: &[Finding], root: &Path) {
         println!("│{}│", fit("  OPEN FIX — проверка безопасности", WIDTH));
         println!("│{}│", fit(&format!("  Проект: {}", root.display()), WIDTH));
         println!("│{}│", fit(&format!("  {}", grade_line(findings)), WIDTH));
+        println!("│{}│", fit(&format!("  {}", counts_line(findings)), WIDTH));
         println!("│{}│", fit(&noise, WIDTH));
         println!("├{}┤", "─".repeat(WIDTH));
         if findings.is_empty() {
@@ -750,6 +831,22 @@ fn is_binary_file(path: &Path) -> bool {
 }
 
 /// Просканировать папку проекта или один файл (включая .exe).
+fn sort_findings(findings: &mut Vec<Finding>) {
+    fn rank(level: &str) -> u8 {
+        match level {
+            "HIGH" => 0,
+            "MEDIUM" => 1,
+            _ => 2,
+        }
+    }
+    findings.sort_by(|a, b| {
+        rank(a.level)
+            .cmp(&rank(b.level))
+            .then(a.path.cmp(&b.path))
+            .then(a.line.cmp(&b.line))
+    });
+}
+
 fn scan_path(root: &Path) -> Vec<Finding> {
     let mut findings = Vec::new();
     if root.is_dir() {
@@ -770,7 +867,34 @@ fn scan_path(root: &Path) -> Vec<Finding> {
         let parent = root.parent().unwrap_or(Path::new("."));
         scan_file(root, parent, &mut findings);
     }
+    sort_findings(&mut findings);
     findings
+}
+
+
+/// Перенос длинного текста по словам, чтобы советы не обрезались.
+fn wrap_text(text: &str, width: usize) -> Vec<String> {
+    if text.chars().count() <= width {
+        return vec![text.to_string()];
+    }
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    for word in text.split_whitespace() {
+        if current.chars().count() + word.chars().count() + 1 > width && !current.is_empty() {
+            lines.push(std::mem::take(&mut current));
+        }
+        if !current.is_empty() {
+            current.push(' ');
+        }
+        current.push_str(word);
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
 }
 
 fn print_panel(title: &str, lines: &[String]) {
@@ -783,7 +907,9 @@ fn print_panel(title: &str, lines: &[String]) {
     println!("│{}│", fit(&noise, WIDTH));
     println!("├{}┤", "─".repeat(WIDTH));
     for line in lines {
-        println!("│{}│", fit(&format!("  {line}"), WIDTH));
+        for wrapped in wrap_text(line, WIDTH - 2) {
+            println!("│{}│", fit(&format!("  {wrapped}"), WIDTH));
+        }
     }
     println!("╰{}╯", "─".repeat(WIDTH));
     print!("\x1b[0m");
@@ -800,6 +926,7 @@ fn run_gui(findings: &[Finding], root: &Path) {
             format!("{}: {}", tr("Файл/проект", "File/project"), root.display()),
             format!("{}: {}", tr("Найдено проблем", "Problems found"), findings.len()),
             grade_line(findings),
+            counts_line(findings),
             String::new(),
         ];
         if findings.is_empty() {
@@ -1160,6 +1287,115 @@ const ENGLISH_LESSONS: &[&str] = &[
     "Порядок слов: кто + что делает + что. I read a book.",
 ];
 
+/// Английский уровня B1: слова посложнее.
+const ENGLISH_B1: &[(&str, &str)] = &[
+    ("actually", "на самом деле"),
+    ("probably", "вероятно"),
+    ("especially", "особенно"),
+    ("instead", "вместо этого"),
+    ("although", "хотя"),
+    ("however", "однако"),
+    ("therefore", "поэтому"),
+    ("available", "доступный"),
+    ("important", "важный"),
+    ("different", "другой / разный"),
+    ("possible", "возможный"),
+    ("necessary", "необходимый"),
+    ("recent", "недавний"),
+    ("certain", "определённый / уверенный"),
+    ("common", "обычный / распространённый"),
+    ("develop", "разрабатывать"),
+    ("improve", "улучшать"),
+    ("increase", "увеличивать"),
+    ("reduce", "уменьшать"),
+    ("allow", "разрешать"),
+    ("prevent", "предотвращать"),
+    ("avoid", "избегать"),
+    ("consider", "рассматривать / считать"),
+    ("describe", "описывать"),
+    ("explain", "объяснять"),
+    ("suggest", "предлагать"),
+    ("require", "требовать"),
+    ("include", "включать"),
+    ("provide", "предоставлять"),
+    ("support", "поддерживать"),
+    ("manage", "управлять / справляться"),
+    ("environment", "окружение / среда"),
+    ("experience", "опыт"),
+    ("knowledge", "знания"),
+    ("decision", "решение"),
+    ("result", "результат"),
+    ("reason", "причина"),
+    ("purpose", "цель"),
+    ("advantage", "преимущество"),
+    ("disadvantage", "недостаток"),
+    ("behavior", "поведение"),
+    ("feature", "функция / особенность"),
+    ("issue", "проблема / вопрос"),
+    ("solution", "решение (проблемы)"),
+    ("attempt", "попытка"),
+    ("safety", "безопасность"),
+    ("danger", "опасность"),
+    ("risk", "риск"),
+    ("threat", "угроза"),
+    ("secure", "безопасный / защищать"),
+    ("protect", "защищать"),
+    ("private", "частный / личный"),
+    ("public", "публичный"),
+    ("secret", "секрет"),
+    ("hidden", "скрытый"),
+    ("unknown", "неизвестный"),
+    ("careful", "осторожный"),
+    ("serious", "серьёзный"),
+    ("simple", "простой"),
+    ("complex", "сложный"),
+    ("correct", "правильный"),
+    ("wrong", "неправильный"),
+    ("true", "верный"),
+    ("false", "ложный"),
+    ("level", "уровень"),
+    ("grade", "оценка"),
+    ("score", "счёт / баллы"),
+    ("lesson", "урок"),
+    ("skill", "навык"),
+    ("future", "будущее"),
+    ("past", "прошлое"),
+    ("present", "настоящее / подарок"),
+    ("quickly", "быстро"),
+    ("slowly", "медленно"),
+    ("carefully", "осторожно"),
+    ("easily", "легко"),
+    ("almost", "почти"),
+    ("already", "уже"),
+    ("still", "всё ещё"),
+    ("yet", "ещё (в вопросах/отрицаниях)"),
+    ("during", "во время"),
+    ("before", "перед / до"),
+    ("after", "после"),
+    ("between", "между"),
+    ("through", "через"),
+    ("against", "против"),
+    ("towards", "по направлению к"),
+];
+
+const ENGLISH_B1_LESSONS: &[&str] = &[
+    "Present Perfect: I have finished — сделал и результат важен сейчас.",
+    "will / going to: I will help (решил сейчас), I am going to study (план).",
+    "If + present, will: If it rains, we will stay home.",
+    "Passive: The file was deleted — файл был удалён (кто — неважно).",
+    "Comparatives: bigger, more careful, the best.",
+    "used to: I used to play — раньше играл, а теперь нет.",
+];
+
+const PYTHON_GO_LESSONS: &[&str] = &[
+    "Python: pickle и eval на чужих данных = чужой код у тебя дома.",
+    "Python: subprocess списком аргументов, без shell=True.",
+    "Python: секреты — модуль secrets, а не random.",
+    "Go: crypto/rand для секретов, math/rand предсказуем.",
+    "Go: SQL только с параметрами (?), не через fmt.Sprintf.",
+    "Везде: чужие данные проверяй, свои секреты прячь в окружение.",
+];
+
 #[derive(Default)]
 struct Brain {
     /// Сколько раз встречалась каждая проблема.
@@ -1277,6 +1513,7 @@ fn find_english_terms(content: &str, learned: &[(String, String)]) -> Vec<(Strin
     let glossary: Vec<(String, String)> = ENGLISH_WORDS
         .iter()
         .chain(ENGLISH_A1_A2.iter())
+        .chain(ENGLISH_B1.iter())
         .map(|(en, ru)| (en.to_string(), ru.to_string()))
         .chain(learned.iter().cloned())
         .collect();
@@ -1339,7 +1576,7 @@ fn collect_text(root: &Path, budget: &mut usize) -> String {
 /// Мини-квиз по английскому: 5 слов, 3 варианта ответа.
 /// Учится и человек, и маленький ИИ: лучший счёт он запоминает.
 fn quiz_pick(seed: u64, count: usize) -> Vec<usize> {
-    let total = ENGLISH_A1_A2.len() + ENGLISH_WORDS.len();
+    let total = ENGLISH_A1_A2.len() + ENGLISH_B1.len() + ENGLISH_WORDS.len();
     let mut picked = Vec::new();
     let mut state = seed.wrapping_add(0x9e3779b97f4a7c15);
     while picked.len() < count.min(total) {
@@ -1357,8 +1594,10 @@ fn quiz_pick(seed: u64, count: usize) -> Vec<usize> {
 fn quiz_word(index: usize) -> (&'static str, &'static str) {
     if index < ENGLISH_WORDS.len() {
         ENGLISH_WORDS[index]
-    } else {
+    } else if index < ENGLISH_WORDS.len() + ENGLISH_A1_A2.len() {
         ENGLISH_A1_A2[index - ENGLISH_WORDS.len()]
+    } else {
+        ENGLISH_B1[index - ENGLISH_WORDS.len() - ENGLISH_A1_A2.len()]
     }
 }
 
@@ -1368,7 +1607,7 @@ fn run_quiz() {
         .map(|d| d.as_secs())
         .unwrap_or(42);
     let questions = quiz_pick(seed, 5);
-    let total_words = ENGLISH_A1_A2.len() + ENGLISH_WORDS.len();
+    let total_words = ENGLISH_A1_A2.len() + ENGLISH_B1.len() + ENGLISH_WORDS.len();
     let mut score = 0u32;
     println!("{}", tr("🧠 Квиз по английскому! 5 слов, выбирай номер перевода.", "🧠 English quiz! 5 words, pick the translation number."));
     for (number, &index) in questions.iter().enumerate() {
@@ -1445,8 +1684,18 @@ fn print_brain() {
     if brain.quiz_best > 0 {
         println!("  {}: {}/5", tr("Рекорд квиза по английскому", "English quiz record"), brain.quiz_best);
     }
-    println!("\n{}", tr("Уроки английского A1–A2:", "English A1-A2 lessons:"));
-    for lesson in ENGLISH_LESSONS {
+    println!(
+        "  {}: {} {} (actually, however, secure, ...)",
+        tr("Плюс английский B1", "Plus B1 English"),
+        ENGLISH_B1.len(),
+        tr("слов", "words")
+    );
+    println!("\n{}", tr("Уроки Python и Go:", "Python and Go lessons:"));
+    for lesson in PYTHON_GO_LESSONS {
+        println!("  • {lesson}");
+    }
+    println!("\n{}", tr("Уроки английского A1–A2 и B1:", "English A1-A2 and B1 lessons:"));
+    for lesson in ENGLISH_LESSONS.iter().chain(ENGLISH_B1_LESSONS.iter()) {
         println!("  • {lesson}");
     }
     println!("\nНаучить новому слову: open-fix --teach \"exploit=эксплойт\"");
@@ -1580,6 +1829,7 @@ fn scan_url(url: &str) -> Result<Vec<Finding>, String> {
             .into_iter()
             .filter(|f| !f.description.contains("Content-Security-Policy (CSP)")),
     );
+    sort_findings(&mut findings);
     Ok(findings)
 }
 
@@ -1939,6 +2189,40 @@ mod tests {
         sorted.sort();
         sorted.dedup();
         assert_eq!(sorted.len(), 5);
+    }
+
+    #[test]
+    fn finds_python_and_go_problems() {
+        assert!(!scan("data = pickle.loads(raw)", "py").is_empty());
+        assert!(!scan("subprocess.run(cmd, shell=True)", "py").is_empty());
+        assert!(!scan("exec.Command(\"sh\", \"-c\", cmd)", "go").is_empty());
+        // Python-правила не срабатывают на Rust
+        assert!(scan("let x = pickle.loads;", "rs").is_empty());
+    }
+
+    #[test]
+    fn knows_b1_english_and_wraps_text() {
+        assert!(ENGLISH_B1.len() >= 70);
+        assert!(ENGLISH_B1.iter().any(|(en, _)| en == &"actually"));
+        let wrapped = wrap_text("one two three four five six seven", 10);
+        assert!(wrapped.len() > 1);
+        assert!(wrapped.iter().all(|line| line.chars().count() <= 10));
+    }
+
+    #[test]
+    fn findings_sort_high_first() {
+        let make = |level| Finding {
+            level,
+            path: PathBuf::from("x"),
+            line: 1,
+            description: "d",
+            advice: "a",
+            context: String::new(),
+        };
+        let mut findings = vec![make("LOW"), make("HIGH"), make("MEDIUM")];
+        sort_findings(&mut findings);
+        assert_eq!(findings[0].level, "HIGH");
+        assert_eq!(findings[2].level, "LOW");
     }
 
     #[test]
