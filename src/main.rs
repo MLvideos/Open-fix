@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod brain;
+mod gui_app;
 use brain::*;
 
 /// UI language: Russian by default, English with `--lang en`.
@@ -1821,6 +1822,7 @@ fn main() -> ExitCode {
     let json = args.iter().any(|arg| arg == "--json");
     let tui = args.iter().any(|arg| arg == "--tui");
     let gui = args.iter().any(|arg| arg == "--gui");
+    let term = args.iter().any(|arg| arg == "--term");
     if args.iter().any(|arg| arg == "--works") {
         print_works();
         return ExitCode::SUCCESS;
@@ -1861,12 +1863,18 @@ fn main() -> ExitCode {
     }
     let paths: Vec<&String> = args
         .iter()
-        .filter(|arg| *arg != "--json" && *arg != "--tui" && *arg != "--gui" && *arg != "--web" && *arg != "--html")
+        .filter(|arg| *arg != "--json" && *arg != "--tui" && *arg != "--gui" && *arg != "--term" && *arg != "--web" && *arg != "--html")
         .collect();
+    if gui {
+        let initial = if paths.len() == 1 { paths[0].as_str() } else { "." };
+        gui_app::run_gui_app(initial);
+        return ExitCode::SUCCESS;
+    }
     if paths.len() != 1 {
         println!("{}", tr("Open Fix: проверка C++, Rust и сайтов на проблемы безопасности", "Open Fix: security checks for C++, Rust and websites"));
-        println!("{}", tr("Использование: open-fix [--lang en] [--json | --tui | --gui] /путь | файл.exe | https://сайт", "Usage: open-fix [--lang ru] [--json | --tui | --gui] /path | file.exe | https://site"));
+        println!("{}", tr("Использование: open-fix [--lang en] [--json | --tui | --gui] /путь | файл.exe | https://сайт", "Usage: open-fix [--lang ru] [--json | --tui | --term] /path | file.exe | https://site"));
         println!("             open-fix --brain | --quiz | --works | --word vulnerability");
+        println!("             open-fix --gui [путь]  # настоящий GUI в браузере");
         println!("             open-fix --web путь | --publish \"Название\" путь");
         return ExitCode::from(2);
     }
@@ -1913,7 +1921,7 @@ fn main() -> ExitCode {
         }
         return if findings.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(1) };
     }
-    if gui {
+    if term {
         run_gui(&findings, &root);
         return if findings.is_empty() {
             ExitCode::SUCCESS

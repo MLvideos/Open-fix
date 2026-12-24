@@ -18,7 +18,7 @@ Open Fix is written in **Rust** with no external dependencies. It checks
 - String analysis inside `.exe` / `.dll` / `.so` files (like `strings`,
   not a decompiler)
 - A security **grade A–F** with a 0–100 score
-- Reports: plain text, JSON, terminal `--tui`, and interactive `--gui`
+- Reports: plain text, JSON, terminal `--tui`, and real GUI `--gui` (browser window) and terminal `--term`
   (black-and-white theme, rounded frames, noise animation, `n`/`p` scrolling)
 
 ## Run it
@@ -27,10 +27,11 @@ You need [Rust](https://rustup.rs). Then:
 
 ```bash
 cargo run -- /path/to/project          # plain report
-cargo run -- --gui /path/to/project    # interactive shell
+cargo run -- --gui /path/to/project    # real GUI: buttons, path input, cards
+cargo run -- --gui examples/vulnerable-test.cpp  # vulnerable C++ test
 cargo run -- --tui /path/to/project    # terminal panel
 cargo run -- --json /path/to/project   # JSON for other tools
-cargo run -- --gui program.exe         # strings analysis of an exe
+cargo run -- --term program.exe        # terminal shell, strings analysis of an exe
 cargo run -- https://your-site.example # website check by URL
 cargo test                             # tests
 ```
