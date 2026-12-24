@@ -57,7 +57,12 @@ const RULES: &[Rule] = &[
     Rule {
         level: "HIGH",
         extensions: ALL,
-        markers: &["password =", "password=", "api_key", "apikey", "secret =", "token ="],
+        markers: &[
+            "password = \"", "password=\"", "password: \"", "password = '", "password='",
+            "api_key = \"", "api_key=\"", "api_key: \"", "api_key = '",
+            "apikey = \"", "apikey=\"", "secret = \"", "secret=\"", "token = \"", "token=\"",
+            "password = \\\"", "api_key = \\\"", "token = \\\"",
+        ],
         description: "Похоже на секрет, записанный прямо в коде",
         advice: "Вынеси секрет в переменную окружения и не коммить его в репозиторий.",
     },
@@ -208,7 +213,7 @@ const RULES: &[Rule] = &[
     Rule {
         level: "HIGH",
         extensions: ALL,
-        markers: &["ghp_", "github_pat_", "xoxb-", "sk-proj-", "bearer "],
+        markers: &["ghp_", "github_pat_", "xoxb-", "sk-proj-", "bearer ey"],
         description: "Похоже на настоящий токен доступа в коде",
         advice: "Отзови токен, выпусти новый и храни его в переменной окружения, а не в репозитории.",
     },
@@ -219,9 +224,12 @@ const RULES: &[Rule] = &[
             "admin123",
             "changeme",
             "letmein",
-            "default_password",
-            "admin_password",
-            "root_password",
+            "default_password =",
+            "default_password:",
+            "admin_password =",
+            "admin_password:",
+            "root_password =",
+            "root_password:",
         ],
         description: "Похоже на пароль администратора по умолчанию или сохранённый админ-пароль",
         advice: "Смени пароль по умолчанию и не храни админ-пароли в коде и конфигах в репозитории.",
@@ -229,7 +237,10 @@ const RULES: &[Rule] = &[
     Rule {
         level: "MEDIUM",
         extensions: ALL,
-        markers: &["jwt_secret", "session_secret", "encryption_key", "private_key ="],
+        markers: &[
+            "jwt_secret = \"", "jwt_secret=\"", "session_secret = \"", "session_secret=\"",
+            "encryption_key = \"", "encryption_key=\"", "private_key = \"", "private_key=\"",
+        ],
         description: "Секретный ключ записан прямо в коде или конфиге",
         advice: "Перенеси ключ в переменную окружения или секретное хранилище.",
     },
@@ -444,6 +455,7 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "html", "htm", "js", "ts", "jsx", "tsx", "php", "css", "py", "go",
 ];
 
+#[derive(Clone, Debug)]
 struct Finding {
     level: &'static str,
     path: PathBuf,
@@ -519,6 +531,17 @@ fn function_name(line: &str) -> Option<String> {
     None
 }
 
+
+/// A line that *defines* a scanner rule or an AI knowledge topic.
+/// It mentions dangerous things on purpose; flagging it is noise.
+fn is_definition_line(trimmed: &str) -> bool {
+    trimmed.starts_with("description:")
+        || trimmed.starts_with("advice:")
+        || trimmed.starts_with("markers:")
+        || trimmed.starts_with("(&[")
+        || trimmed.starts_with("extensions:")
+}
+
 /// Scan one file's text. Separate function so tests can call it directly.
 fn scan_content(content: &str, ext: &str, rel_path: &Path) -> Vec<Finding> {
     let mut findings = Vec::new();
@@ -529,9 +552,7 @@ fn scan_content(content: &str, ext: &str, rel_path: &Path) -> Vec<Finding> {
     for (index, line) in content.lines().enumerate() {
         let lowered = line.to_lowercase();
         let trimmed = line.trim();
-        if lowered.contains("// Tests live next to the code, like most small Rust projects do it.
-// Run them with `cargo test` before pushing, please. :)
-#[cfg(test)]") || lowered.contains("mod tests") {
+        if lowered.contains("#[cfg(test)]") || lowered.contains("mod tests") {
             in_test_module = true;
         }
         if let Some(name) = function_name(line) {
@@ -540,14 +561,41 @@ fn scan_content(content: &str, ext: &str, rel_path: &Path) -> Vec<Finding> {
         let comment = is_comment_line(trimmed);
         let placeholder = is_placeholder(&lowered);
         let in_tests = in_test_file || in_test_module;
+        let in_docs = ext == "md" || ext == "txt";
+        if is_definition_line(trimmed) {
+            continue;
+        }
+        // A line that is just quoted text (rule marker lists, lessons,
+        // knowledge topics) talks about dangers; it is not one. A
+        // real token inside quotes still counts.
+        if trimmed.starts_with('"')
+            && !["ghp_", "github_pat_", "sk-proj-", "akia", "begin private key"]
+                .iter()
+                .any(|marker| lowered.contains(marker))
+        {
+            continue;
+        }
+        let mut line_findings: Vec<Finding> = Vec::new();
         for rule in RULES {
             if !rule.extensions.is_empty() && !rule.extensions.contains(&ext) {
                 continue;
             }
-            let hit = rule
+            let mut hit = rule
                 .markers
                 .iter()
                 .any(|marker| lowered.contains(&marker.to_lowercase()));
+            // A secret written in a comment often has no quotes:
+            // `// password = hunter2`. That is still a leaked secret.
+            if !hit
+                && comment
+                && rule.description == "Похоже на секрет, записанный прямо в коде"
+                && lowered.contains('=')
+                && ["password", "token", "secret", "api_key", "apikey"]
+                    .iter()
+                    .any(|word| lowered.contains(word))
+            {
+                hit = true;
+            }
             if !hit {
                 continue;
             }
@@ -560,6 +608,35 @@ fn scan_content(content: &str, ext: &str, rel_path: &Path) -> Vec<Finding> {
             if comment && !is_secret_rule(rule.description) {
                 continue;
             }
+            // http:// to your own machine is fine, and code that only
+            // *checks* for the scheme is not an insecure connection.
+            if rule.description.starts_with("Незащищённое соединение") {
+                // Only a real address counts: http:// followed by a
+                // host. Mentions like "http://" in a message, a
+                // replace() call or a scheme check are not connections.
+                let real_host = lowered.match_indices("http://").any(|(at, _)| {
+                    let rest = &lowered[at + "http://".len()..];
+                    rest.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+                        && !rest.starts_with("127.0.0.1")
+                        && !rest.starts_with("localhost")
+                });
+                if !real_host
+                    || lowered.contains("starts_with(\"http://")
+                    || lowered.contains("contains(\"http://")
+                    || lowered.contains("strip_prefix(\"http://")
+                {
+                    continue;
+                }
+            }
+            // `strip_prefix("api_key=")` parses a config file; it does
+            // not contain a secret. Same for an empty assigned value.
+            if rule.description == "Похоже на секрет, записанный прямо в коде"
+                && (lowered.contains("strip_prefix(")
+                    || lowered.contains("= \"\"")
+                    || lowered.contains("=\"\""))
+            {
+                continue;
+            }
             let mut context_parts: Vec<String> = Vec::new();
             if comment {
                 context_parts.push(tr("в комментарии, но секрет настоящий", "in a comment, but the secret is real").to_string());
@@ -567,11 +644,14 @@ fn scan_content(content: &str, ext: &str, rel_path: &Path) -> Vec<Finding> {
             if in_tests {
                 context_parts.push(tr("в тестах, поэтому уровень ниже", "in tests, so severity is lower").to_string());
             }
+            if in_docs {
+                context_parts.push(tr("в документации, поэтому уровень ниже", "in documentation, so severity is lower").to_string());
+            }
             if let Some(name) = &current_function {
                 context_parts.push(format!("{} {name}()", tr("в функции", "in function")));
             }
-            findings.push(Finding {
-                level: if in_tests { downgrade(rule.level) } else { rule.level },
+            line_findings.push(Finding {
+                level: if in_tests || in_docs { downgrade(rule.level) } else { rule.level },
                 path: rel_path.to_path_buf(),
                 line: index + 1,
                 description: rule.description,
@@ -579,6 +659,34 @@ fn scan_content(content: &str, ext: &str, rel_path: &Path) -> Vec<Finding> {
                 context: context_parts.join(", "),
             });
         }
+        // One line, one secret finding: a specific rule (token, admin
+        // password, private key...) already says it better than the
+        // generic "looks like a secret" rule.
+        let specific_secret = line_findings.iter().any(|f| {
+            is_secret_rule(f.description)
+                && f.description != "Похоже на секрет, записанный прямо в коде"
+        });
+        if specific_secret {
+            line_findings.retain(|f| f.description != "Похоже на секрет, записанный прямо в коде");
+        }
+        // No exact duplicates, and only the first specific-secret
+        // finding per line (a marker list is not three leaks).
+        let mut seen: Vec<&str> = Vec::new();
+        let mut secret_kept = false;
+        line_findings.retain(|f| {
+            if seen.contains(&f.description) {
+                return false;
+            }
+            seen.push(f.description);
+            if is_secret_rule(f.description) {
+                if secret_kept {
+                    return false;
+                }
+                secret_kept = true;
+            }
+            true
+        });
+        findings.extend(line_findings);
     }
     // For HTML pages we check for a *missing* CSP, so no marker here.
     if (ext == "html" || ext == "htm")
@@ -596,13 +704,41 @@ fn scan_content(content: &str, ext: &str, rel_path: &Path) -> Vec<Finding> {
     findings
 }
 
-fn scan_dir(dir: &Path, root: &Path, findings: &mut Vec<Finding>) {
+/// Patterns from `.open-fix-ignore` in the project root: one path
+/// fragment per line, `#` starts a comment. Matching files and
+/// folders are skipped when scanning a directory. Scanning a file
+/// directly still checks it.
+fn load_ignore_patterns(root: &Path) -> Vec<String> {
+    fs::read_to_string(root.join(".open-fix-ignore"))
+        .map(|text| {
+            text.lines()
+                .map(|line| line.trim())
+                .filter(|line| !line.is_empty() && !line.starts_with('#'))
+                .map(|line| line.replace('\\', "/"))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn is_ignored(path: &Path, root: &Path, patterns: &[String]) -> bool {
+    let rel = path
+        .strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/");
+    patterns.iter().any(|pattern| rel.contains(pattern.as_str()))
+}
+
+fn scan_dir(dir: &Path, root: &Path, findings: &mut Vec<Finding>, ignores: &[String]) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
     paths.sort();
     for path in paths {
+        if is_ignored(&path, root, ignores) {
+            continue;
+        }
         if path.is_dir() {
             let name = path.file_name().map(|n| n.to_string_lossy().to_string());
             if let Some(name) = name {
@@ -610,7 +746,7 @@ fn scan_dir(dir: &Path, root: &Path, findings: &mut Vec<Finding>) {
                     continue;
                 }
             }
-            scan_dir(&path, root, findings);
+            scan_dir(&path, root, findings, ignores);
         } else if TEXT_EXTENSIONS.contains(&extension_of(&path).as_str())
             || path.file_name().map(|n| n == ".env").unwrap_or(false)
         {
@@ -867,7 +1003,8 @@ fn sort_findings(findings: &mut Vec<Finding>) {
 fn scan_path(root: &Path) -> Vec<Finding> {
     let mut findings = Vec::new();
     if root.is_dir() {
-        scan_dir(root, root, &mut findings);
+        let ignores = load_ignore_patterns(root);
+        scan_dir(root, root, &mut findings, &ignores);
     } else if is_binary_file(root) {
         if let Ok(bytes) = fs::read(root) {
             let strings = extract_strings(&bytes);
@@ -1599,238 +1736,39 @@ pub(crate) fn sample_works() -> Vec<Work> {
     ]
 }
 
-fn html_escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-}
-
-fn work_card(work: &Work) -> String {
-    format!(
-        "<article class=\"card work\"><div class=\"grade\">{}</div><h3>{}</h3><p class=\"author\">{} · {}/100</p><p>{}</p>{}</article>",
-        work.grade,
-        html_escape(&work.title),
-        html_escape(&work.author),
-        work.score,
-        html_escape(&work.note),
-        if work.own { "<span class=\"tag\">my work</span>" } else { "<span class=\"tag\">community</span>" }
-    )
-}
-
-/// Render the HTML report page: sidebar navigation, two big cards,
-/// works gallery, banks tab and black/white/color themes.
-fn render_html(findings: &[Finding], root: &Path, works: &[Work]) -> String {
-    let (letter, score) = grade(findings);
-    let filled = (score / 5) as usize;
-    let bar = format!("{}{}", "█".repeat(filled), "░".repeat(20 - filled));
-    let mut cards = String::new();
-    if findings.is_empty() {
-        cards.push_str("<article class=\"card\"><h3>✓ No obvious problems found</h3><p>Good job!</p></article>");
-    }
-    for finding in findings {
-        cards.push_str(&format!(
-            "<article class=\"card\"><p class=\"level\">[{}] {}:{}</p><h3>{}</h3>{}<p class=\"advice\">Advice: {}</p></article>",
-            finding.level,
-            html_escape(&finding.path.to_string_lossy()),
-            finding.line,
-            html_escape(finding.description),
-            if finding.context.is_empty() {
-                String::new()
-            } else {
-                format!("<p class=\"context\">Context: {}</p>", html_escape(&finding.context))
-            },
-            html_escape(finding.advice)
-        ));
-    }
-    let mut gallery = String::new();
-    for work in works {
-        gallery.push_str(&work_card(work));
-    }
-    format!(
-        r#"<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Open Fix</title>
-<style>
-*{{box-sizing:border-box}}
-:root{{--bg:#08080a;--panel:#101014;--card:#16161c;--text:#f5f5f7;--muted:#a7a7b3;--line:#2a2a33;--accent:#fff;--accent-text:#000}}
-body.light{{--bg:#f4f4f6;--panel:#fff;--card:#fff;--text:#111116;--muted:#5c5c66;--line:#dddde3;--accent:#111116;--accent-text:#fff}}
-body.color{{--bg:#0b1026;--panel:#141433;--card:#1b1b42;--text:#f5f5ff;--muted:#b9b9d9;--line:#34346b;--accent:#7c5cff;--accent-text:#fff}}
-body{{margin:0;background:var(--bg);color:var(--text);font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif}}
-.shell{{display:grid;grid-template-columns:248px 1fr;min-height:100vh}}
-aside{{border-right:1px solid var(--line);padding:26px 18px;display:flex;flex-direction:column;gap:6px;background:var(--panel)}}
-.brand{{display:flex;align-items:center;gap:12px;padding:2px 10px 24px}}
-.brand .logo{{width:42px;height:42px;border:2px solid var(--text);border-radius:14px;display:grid;place-items:center;font-size:22px}}
-.brand b{{letter-spacing:3px;font-size:19px}} .brand small{{display:block;color:var(--muted);letter-spacing:0}}
-aside button{{display:flex;align-items:center;gap:13px;width:100%;text-align:left;background:transparent;color:var(--muted);
-border:0;border-radius:16px;padding:13px 14px;cursor:pointer;font-size:16px;font-weight:600}}
-aside button .icon{{width:26px;text-align:center;font-size:20px}}
-aside button:hover{{color:var(--text);background:var(--card)}}
-aside button.active{{background:var(--accent);color:var(--accent-text)}}
-.spacer{{flex:1}}
-main{{padding:30px 38px;min-width:0;max-width:1500px;width:100%;margin:0 auto}}
-.topbar{{display:flex;align-items:center;gap:18px;margin-bottom:28px}}
-.topbar h1{{margin:0;font-size:34px;letter-spacing:.5px}}
-.topbar p{{margin:4px 0 0;color:var(--muted)}}
-.noise{{margin-left:auto;color:var(--muted);letter-spacing:3px}}
-.tab{{display:none}} .tab.open{{display:block}}
-.grid{{display:grid;grid-template-columns:1fr 1.25fr;gap:24px;align-items:start}}
-@media(max-width:980px){{.grid{{grid-template-columns:1fr}} .shell{{grid-template-columns:82px 1fr}}
-aside button span.label{{display:none}} .brand div{{display:none}} main{{padding:22px}}}}
-.panel{{background:var(--panel);border:1px solid var(--line);border-radius:30px;padding:28px}}
-.panel h2{{margin:0 0 18px;font-size:23px}}
-.card{{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:18px 20px;margin-bottom:14px}}
-.grade{{font-size:104px;font-weight:800;line-height:1}}
-.bar{{font-family:ui-monospace,monospace;letter-spacing:2px;font-size:17px;color:var(--muted)}}
-.level{{color:var(--muted);font-family:ui-monospace,monospace;font-size:14px}}
-.advice{{color:var(--text)}} .context{{color:var(--muted)}}
-.tag{{border:1px solid var(--line);border-radius:999px;padding:3px 11px;font-size:13px;color:var(--muted)}}
-.author{{color:var(--muted)}} h3{{margin:6px 0 8px}}
-.works{{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:18px}}
-.setrow{{display:flex;gap:12px;align-items:center;margin:18px 0;flex-wrap:wrap}}
-.setrow button{{background:transparent;color:var(--text);border:1px solid var(--line);border-radius:999px;
-padding:10px 22px;cursor:pointer;font-size:15px;font-weight:700}}
-.setrow button:hover{{border-color:var(--text)}}
-code{{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:3px 9px;font-family:ui-monospace,monospace}}
-.stats{{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px}}
-.stats span{{border:1px solid var(--line);border-radius:999px;padding:6px 14px;color:var(--muted)}}
-</style></head><body>
-<div class="shell">
-<aside>
-<div class="brand"><div class="logo">✿</div><div><b>OPEN FIX</b><small>security checks</small></div></div>
-<button class="active" onclick="showTab('code',this)"><span class="icon">&lt;/&gt;</span><span class="label">Code</span></button>
-<button onclick="showTab('projects',this)"><span class="icon">🖥</span><span class="label">Projects</span></button>
-<button onclick="showTab('works',this)"><span class="icon">👤</span><span class="label">Works</span></button>
-<button onclick="showTab('banks',this)"><span class="icon">🏦</span><span class="label">Banks</span></button>
-<button onclick="showTab('brain',this)"><span class="icon">🧠</span><span class="label">AI Brain</span></button>
-<div class="spacer"></div>
-<button onclick="cycleTheme()"><span class="icon">🎨</span><span class="label">Theme</span></button>
-<button onclick="showTab('settings',this)"><span class="icon">⚙</span><span class="label">Settings</span></button>
-</aside>
-<main>
-<div class="topbar"><div><h1>Dashboard</h1><p>{}</p></div><div class="noise">░▒▓▒░</div></div>
-
-<section id="tab-code" class="tab open"><div class="grid">
-<div class="panel"><h2>Security grade</h2>
-<div class="grade">{letter}</div>
-<p class="bar">[{bar}] {score}/100</p>
-<div class="stats"><span>HIGH {}</span><span>MEDIUM {}</span><span>LOW {}</span><span>Total {}</span></div>
-</div>
-<div class="panel"><h2>Findings</h2>{cards}</div>
-</div></section>
-
-<section id="tab-projects" class="tab"><div class="grid">
-<div class="panel"><h2>Projects</h2>
-<p>Scan a project folder, an .exe file, or a website by URL:</p>
-<p><code>open-fix --web path/to/project</code></p>
-<p><code>open-fix --gui program.exe</code></p>
-<p><code>open-fix https://your-site.example</code></p>
-</div>
-<div class="panel"><h2>Supported</h2>
-<p>C++ · Rust · Python · Go</p>
-<p>Websites: HTML / JS / TS / PHP</p>
-<p>A–F grade, JSON, terminal UI, GUI and this web UI.</p>
-</div>
-</div></section>
-
-<section id="tab-works" class="tab">
-<h2>Works — yours and the community</h2>
-<p>Publish yours: <code>open-fix --publish "Title" path</code></p>
-<div class="works">{gallery}</div>
-</section>
-
-<section id="tab-banks" class="tab"><div class="grid">
-<div class="panel"><h2>🏦 Check a bank website</h2>
-<p>Scan a bank website like any other site: security headers, cookies, HTTPS.</p>
-<p><code>open-fix https://your-bank.example</code></p>
-<p>The A–F grade shows how carefully the bank configured its website security.</p>
-<p>Only check the public page. Never enter your password on a site you do not trust.</p>
-</div>
-<div class="panel"><h2>Money safety</h2>
-<article class="card"><h3>Phishing</h3><p>A real bank never asks for your password or SMS codes by email or messenger. Check the domain letter by letter.</p></article>
-<article class="card"><h3>Two-factor authentication</h3><p>Turn on 2FA in your banking app and use a unique password.</p></article>
-<article class="card"><h3>HTTPS and the real domain</h3><p>Before signing in, make sure the address starts with https:// and the domain is genuine.</p></article>
-</div>
-</div></section>
-
-<section id="tab-brain" class="tab"><div class="grid">
-<div class="panel"><h2>🧠 The little AI</h2>
-<p>Lessons in C++, Rust, websites, Python, Go and security.</p>
-<p>English A1, A2, B1 and B2 — more than 350 words.</p>
-<p>Understands code context: comments, placeholders, tests, functions.</p>
-<p><code>open-fix --brain</code> · <code>open-fix --quiz</code> · <code>open-fix --word actually</code></p>
-</div>
-<div class="panel"><h2>Smarter for everyone</h2>
-<p>Its knowledge lives in <code>src/brain.rs</code>. We teach it something new,
-push to GitHub, and it gets smarter for everyone who downloaded Open Fix.</p>
-<p>Your personal notebook: <code>~/.open-fix-brain.txt</code></p>
-</div>
-</div></section>
-
-<section id="tab-settings" class="tab">
-<div class="panel"><h2>⚙ Settings</h2>
-<div class="setrow"><span>Theme:</span>
-<button onclick="setTheme('')">Black 🖤</button>
-<button onclick="setTheme('light')">White 🤍</button>
-<button onclick="setTheme('color')">Color 🌈</button></div>
-<div class="setrow"><span>Program language:</span>
-<code>open-fix --lang en</code><code>open-fix --lang ru</code></div>
-<div class="setrow"><span>Modes:</span>
-<code>--gui</code><code>--tui</code><code>--web</code><code>--json</code></div>
-</div></section>
-</main>
-</div>
-<script>
-function showTab(name, btn) {{
-  document.querySelectorAll('.tab').forEach(function(el){{ el.classList.remove('open'); }});
-  document.querySelectorAll('aside button').forEach(function(el){{ el.classList.remove('active'); }});
-  document.getElementById('tab-' + name).classList.add('open');
-  btn.classList.add('active');
-}}
-function setTheme(name) {{ document.body.className = name; }}
-function cycleTheme() {{
-  var order = ['', 'light', 'color'];
-  setTheme(order[(order.indexOf(document.body.className) + 1) % order.length]);
-}}
-</script>
-</body></html>"#,
-        html_escape(&root.to_string_lossy()),
-        findings.iter().filter(|f| f.level == "HIGH").count(),
-        findings.iter().filter(|f| f.level == "MEDIUM").count(),
-        findings.iter().filter(|f| f.level == "LOW").count(),
-        findings.len()
-    )
-}
-
+/// `--works`: your published works plus community samples.
 fn print_works() {
     let mut works = works_load();
     works.extend(sample_works());
-    println!("{}", tr("Работы: свои и сообщества (примеры)", "Works: yours and community (samples)"));
+    println!("{}", tr("Работы сообщества Open Fix", "Open Fix community works"));
     for work in &works {
         println!(
-            "  [{} {}/100] {} — {} ({}){}",
+            "[{} {:>3}/100] {} — {} ({})",
             work.grade,
             work.score,
             work.title,
-            work.note,
             work.author,
-            if work.own { " · моя" } else { "" }
+            if work.own { tr("моя работа", "my work") } else { tr("сообщество", "community") }
         );
+        println!("    {}", work.note);
     }
     println!(
         "{}",
         tr(
-            "Выставить свою: open-fix --publish \"Название\" путь/к/проекту",
-            "Publish yours: open-fix --publish \"Title\" path/to/project"
+            "Выставить свою: open-fix --publish \"Название\" путь (или вкладка Works в программе)",
+            "Publish yours: open-fix --publish \"Title\" path (or the Works tab in the program)"
         )
     );
 }
 
-// Entry point. Flags are parsed by hand — pulling in a CLI crate for
-// this many switches felt like overkill. If it grows past ~15 flags,
-// switch to a proper parser.
 fn main() -> ExitCode {
+    // Rust ignores SIGPIPE by default, so `open-fix . | head` would
+    // panic with "failed printing to stdout". Restore the normal
+    // Unix behaviour: die quietly when the reader goes away.
+    #[cfg(unix)]
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
     let raw_args: Vec<String> = env::args().skip(1).collect();
     // --lang en / --lang ru / --en : interface language
     let mut args: Vec<String> = Vec::new();
@@ -1857,7 +1795,6 @@ fn main() -> ExitCode {
             args.remove(pos);
         }
     }
-    let web = args.iter().any(|arg| arg == "--web" || arg == "--html");
     let json = args.iter().any(|arg| arg == "--json");
     let tui = args.iter().any(|arg| arg == "--tui");
     let gui = args.iter().any(|arg| arg == "--gui");
@@ -1902,7 +1839,7 @@ fn main() -> ExitCode {
     }
     let paths: Vec<&String> = args
         .iter()
-        .filter(|arg| *arg != "--json" && *arg != "--tui" && *arg != "--gui" && *arg != "--term" && *arg != "--web" && *arg != "--html")
+        .filter(|arg| *arg != "--json" && *arg != "--tui" && *arg != "--gui" && *arg != "--term")
         .collect();
     if gui {
         let initial = if paths.len() == 1 { paths[0].as_str() } else { "." };
@@ -1913,8 +1850,8 @@ fn main() -> ExitCode {
         println!("{}", tr("Open Fix: проверка C++, Rust и сайтов на проблемы безопасности", "Open Fix: security checks for C++, Rust and websites"));
         println!("{}", tr("Использование: open-fix [--lang en] [--json | --tui | --gui] /путь | файл.exe | https://сайт", "Usage: open-fix [--lang ru] [--json | --tui | --term] /path | file.exe | https://site"));
         println!("             open-fix --brain | --quiz | --works | --word vulnerability");
-        println!("             open-fix --gui [путь]  # настоящий GUI в браузере");
-        println!("             open-fix --web путь | --publish \"Название\" путь");
+        println!("             open-fix --gui [путь]  # окно программы: код, находки, AI Chat");
+        println!("             open-fix --publish \"Название\" путь");
         return ExitCode::from(2);
     }
     let root = PathBuf::from(paths[0]);
@@ -1948,17 +1885,6 @@ fn main() -> ExitCode {
         });
         works_save(&works);
         println!("{} «{title}» [{letter} {score}/100]. {}", tr("Выставил работу", "Published"), tr("Смотреть: open-fix --works", "See: open-fix --works"));
-    }
-    if web {
-        let mut works = works_load();
-        works.extend(sample_works());
-        let html = render_html(&findings, &root, &works);
-        let out = PathBuf::from("open-fix-report.html");
-        match fs::write(&out, html) {
-            Ok(()) => println!("{}: {}", tr("UI готов, открой в браузере", "UI ready, open in browser"), out.display()),
-            Err(error) => println!("{}: {error}", tr("Не смог записать страницу", "Could not write page")),
-        }
-        return if findings.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(1) };
     }
     if term {
         run_gui(&findings, &root);
@@ -2272,17 +2198,72 @@ mod tests {
     }
 
     #[test]
-    fn html_report_and_works_gallery_render() {
-        let works = works_parse("MyGame\tivan\tB\t82\tМоя игра\n");
+    fn one_line_one_secret_finding() {
+        let findings = scan_content(
+            "const char* ADMIN_PASSWORD = \"admin123\";",
+            "cpp",
+            Path::new("main.cpp"),
+        );
+        let secrets = findings.iter().filter(|f| is_secret_rule(f.description)).count();
+        assert_eq!(secrets, 1, "findings: {findings:?}");
+    }
+
+    #[test]
+    fn rule_definition_lines_are_not_findings() {
+        let code = "description: \"strcpy http:// admin123\",\nadvice: \"never use strcpy\",";
+        let findings = scan_content(code, "rs", Path::new("rules.rs"));
+        assert!(findings.is_empty(), "findings: {findings:?}");
+    }
+
+    #[test]
+    fn documentation_findings_are_downgraded() {
+        let findings = scan_content("See http://example.com for details", "md", Path::new("README.md"));
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].level, "LOW");
+    }
+
+    #[test]
+    fn ignore_patterns_match_relative_paths() {
+        let patterns = vec!["examples/".to_string(), "vendor".to_string()];
+        assert!(is_ignored(Path::new("/p/examples/x.cpp"), Path::new("/p"), &patterns));
+        assert!(is_ignored(Path::new("/p/vendor/lib.rs"), Path::new("/p"), &patterns));
+        assert!(!is_ignored(Path::new("/p/src/main.rs"), Path::new("/p"), &patterns));
+    }
+
+    #[test]
+    fn variable_names_are_not_secrets() {
+        let code = "let api_key = load_key();\nfn f(api_key: &str) {}\nlet h = format!(\"Bearer {key}\");";
+        let findings = scan_content(code, "rs", Path::new("main.rs"));
+        assert!(findings.is_empty(), "findings: {findings:?}");
+        let real = scan_content("api_key = \"sk-live-1234567890\"", "py", Path::new("app.py"));
+        assert!(!real.is_empty());
+    }
+
+    #[test]
+    fn localhost_http_and_scheme_checks_are_fine() {
+        let code = "let u = \"http://127.0.0.1:11434/api\";\nif url.starts_with(\"http://\") {}";
+        let findings = scan_content(code, "rs", Path::new("main.rs"));
+        assert!(findings.is_empty(), "findings: {findings:?}");
+        let real = scan_content("fetch(\"http://example.com/login\")", "js", Path::new("app.js"));
+        assert!(!real.is_empty());
+    }
+
+    #[test]
+    fn http_mentions_without_host_are_not_connections() {
+        let code = "let s = \"use http:// or https://\";\nlet f = x.replace(\"http://\", \"https://\");";
+        assert!(scan_content(code, "rs", Path::new("main.rs")).is_empty());
+    }
+
+    #[test]
+    fn works_parse_round_trip_shape() {
+        let works = works_parse("My Game	ivan	B	82	note here
+broken line
+");
         assert_eq!(works.len(), 1);
+        assert_eq!(works[0].title, "My Game");
+        assert_eq!(works[0].grade, 'B');
+        assert_eq!(works[0].score, 82);
         assert!(works[0].own);
-        let html = render_html(&[], Path::new("project"), &works);
-        assert!(html.contains("OPEN FIX"));
-        assert!(html.contains("MyGame"));
-        assert!(html.contains("Dashboard"));
-        assert!(html.contains("tab-banks"));
-        assert!(html.contains("aside"));
-        assert_eq!(html_escape("<b>&"), "&lt;b&gt;&amp;");
     }
 
     #[test]

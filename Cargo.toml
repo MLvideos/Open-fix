@@ -5,3 +5,9 @@ edition = "2021"
 description = "Open Fix: automatic security checks for C++ and Rust projects, with community help"
 
 [dependencies]
+# Native desktop window for --gui (not a website).
+eframe = { version = "0.29", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
+# Let `open-fix ... | head` end quietly instead of panicking on a
+# broken pipe (Unix only; Windows has no SIGPIPE).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

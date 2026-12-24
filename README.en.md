@@ -5,7 +5,7 @@
 A platform where you add your project and Open Fix helps make it safer:
 automatic security checks, fix advice, and help from other people.
 
-Open Fix is written in **Rust** with no external dependencies. It checks
+Open Fix is written in **Rust** (the program window is egui/eframe). It checks
 **C++ and Rust** projects and **websites (HTML / JavaScript)**.
 
 ## What the scanner does
@@ -18,8 +18,8 @@ Open Fix is written in **Rust** with no external dependencies. It checks
 - String analysis inside `.exe` / `.dll` / `.so` files (like `strings`,
   not a decompiler)
 - A security **grade A–F** with a 0–100 score
-- Reports: plain text, JSON, terminal `--tui`, and real GUI `--gui` (browser window) and terminal `--term`
-- GUI (`--gui`): Code tab (real code, bad line highlighted), AI Chat (full chat, reacts to YouTube links), Works (publish your scan), Banks (bank site check), Projects and Settings
+- Reports: plain text, JSON, terminal `--tui`, a native desktop program `--gui`, and terminal `--term`
+- Program (`--gui`): a real window, not a website. Code tab (project files, real source, bad line highlighted), AI Chat (ask in your own words; the AI sees the scan and code; with an API key or Ollama a real model answers), Works, Projects and Settings
   (black-and-white theme, rounded frames, noise animation, `n`/`p` scrolling)
 
 ## Run it
@@ -28,7 +28,7 @@ You need [Rust](https://rustup.rs). Then:
 
 ```bash
 cargo run -- /path/to/project          # plain report
-cargo run -- --gui /path/to/project    # real GUI: buttons, path input, cards
+cargo run -- --gui /path/to/project    # program window: code, findings, AI Chat
 cargo run -- --gui examples/vulnerable-test.cpp  # vulnerable C++ test
 cargo run -- --tui /path/to/project    # terminal panel
 cargo run -- --json /path/to/project   # JSON for other tools
@@ -82,24 +82,31 @@ cargo run -- --word vulnerability     # ask for a translation
 
 ## Next
 
-- [ ] Web interface: add a project by GitHub link
+- [ ] Add a project by GitHub link inside the program
 - [x] Rules for keys, SQL injection, XSS, CSP and `*` dependencies
 - [x] A–F grade, website check by URL, the little local AI
 - [ ] Translate finding texts into English
-- [ ] Auto-fixes for simple findings
+- [x] Auto-fix `http://` -> `https://`; more simple findings next
 - [ ] Member profiles and helper ratings
 
 ## UI and community works
 
-Not just a terminal: there is a black-and-white page with rounded panels
-(like the author's sketch), with the grade, finding cards and a works gallery.
+Open Fix is a desktop program with a real window, not a website:
 
 ```bash
-cargo run -- --web path/to/project       # build open-fix-report.html
+cargo run -- --gui path/to/project       # window: Code, AI Chat, Works, Projects, Settings
 cargo run -- --publish "My game" path    # publish your work
 cargo run -- --works                     # your and others' works
 ```
 
-A ready example page is in `web/index.html`. Other people's works are samples
+The Code tab shows project files and the real source with the bad line
+highlighted. In AI Chat you ask in your own words; the AI sees the scan,
+the selected finding and the code around it. With an API key in Settings
+or a running Ollama a real model answers, otherwise the built-in local
+assistant does. Findings can be filtered by text and severity, exported as a JSON
+report, and `http://` links can be auto-fixed to `https://` with a
+backup copy. A `.open-fix-ignore` file in the project root lists path
+fragments the scanner skips (scanning a file directly still checks it).
+Other people's works are samples
 for now: there is no shared server yet, and your works are stored locally in
 `~/.open-fix-works.txt`.

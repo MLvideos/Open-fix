@@ -1,0 +1,3 @@
+# Intentionally vulnerable teaching example. Scan it directly:
+#   cargo run -- examples/vulnerable-test.cpp
+examples/
