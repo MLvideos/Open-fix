@@ -11,6 +11,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+mod brain;
+use brain::*;
+
 /// Язык интерфейса: русский по умолчанию, английский через --lang en.
 fn lang_en() -> bool {
     env::var("OPEN_FIX_LANG").map(|v| v == "en").unwrap_or(false)
@@ -1010,391 +1013,15 @@ fn run_gui(findings: &[Finding], root: &Path) {
 // Тетрадка лежит дома: ~/.open-fix-brain.txt
 // ---------------------------------------------------------------------------
 
-const CPP_LESSONS: &[&str] = &[
-    "strcpy не проверяет длину — переполнение буфера. Бери std::string.",
-    "system() с чужими данными = выполнение чужих команд.",
-    "Указатель после delete висит в воздухе — ставь nullptr.",
-    "rand() предсказуем, для секретов он не годится.",
-    "SQL склейкой строк = SQL-инъекция. Нужны параметры запроса.",
-];
 
-const RUST_LESSONS: &[&str] = &[
-    "unsafe — ты берёшь ответственность на себя: компилятор больше не проверяет память.",
-    "unwrap() на чужих данных = падение программы. Используй match или ?.",
-    "transmute меняет тип в обход правил: почти всегда есть безопасный способ.",
-    "static mut — гонки данных. Бери Mutex или AtomicUsize.",
-    "Команду shell не собирай из чужих строк: аргументы передавай отдельно.",
-    "Секреты не в код, а в переменные окружения. И никогда в Git.",
-];
 
-const WEB_LESSONS: &[&str] = &[
-    "XSS: чужие данные в innerHTML = чужой скрипт на твоей странице. Бери textContent.",
-    "eval() выполняет строку как код. Чужая строка там — это взлом.",
-    "Токен в localStorage украдёт любой XSS. Сессии — в httpOnly cookie.",
-    "Форма по http:// отправляет пароль открыто. Только https://.",
-    "CSP-заголовок запрещает чужие скрипты и сильно мешает XSS.",
-    "target=_blank без rel=noopener: чужая вкладка может подменить твою.",
-    "Math.random предсказуем: для токенов только crypto.getRandomValues().",
-];
 
-const SECURITY_LESSONS: &[&str] = &[
-    "Никогда не доверяй данным от пользователя: проверяй всё, что пришло снаружи.",
-    "Пароли хранят не как есть, а хешем Argon2/bcrypt с солью.",
-    "Секрет попал в Git — считай его украденным: отзови и выпусти новый.",
-    "Меньше прав — меньше вреда: программа и пользователь должны иметь минимум доступа.",
-    "Обновляй зависимости: старые библиотеки — известные дыры с готовыми эксплойтами.",
-    "Ошибка в сообщении пользователю не должна рассказывать внутренности системы.",
-];
 
-const ENGLISH_WORDS: &[(&str, &str)] = &[
-    ("vulnerability", "уязвимость"),
-    ("password", "пароль"),
-    ("buffer overflow", "переполнение буфера"),
-    ("injection", "инъекция (подстановка чужого кода/запроса)"),
-    ("encryption", "шифрование"),
-    ("permission", "разрешение / доступ"),
-    ("warning", "предупреждение"),
-    ("fix", "исправление / исправить"),
-    ("unsafe", "небезопасный"),
-    ("borrow", "заимствование (в Rust — ссылка без владения)"),
-    ("ownership", "владение (главная идея Rust)"),
-    ("script", "скрипт"),
-    ("cookie", "куки (данные сайта в браузере)"),
-    ("session", "сессия (вход пользователя)"),
-    ("header", "заголовок"),
-    ("request", "запрос"),
-    ("attack", "атака"),
-    ("defense", "защита"),
-    ("leak", "утечка"),
-    ("update", "обновление"),
-    ("access", "доступ"),
-    ("trust", "доверие"),
-];
 
-/// Базовый английский уровня A1–A2: самые частые слова.
-const ENGLISH_A1_A2: &[(&str, &str)] = &[
-    ("i", "я"),
-    ("you", "ты / вы"),
-    ("he", "он"),
-    ("she", "она"),
-    ("it", "оно / это"),
-    ("we", "мы"),
-    ("they", "они"),
-    ("my", "мой"),
-    ("your", "твой"),
-    ("this", "этот"),
-    ("that", "тот"),
-    ("here", "здесь"),
-    ("there", "там"),
-    ("what", "что"),
-    ("where", "где"),
-    ("when", "когда"),
-    ("who", "кто"),
-    ("why", "почему"),
-    ("how", "как"),
-    ("and", "и"),
-    ("but", "но"),
-    ("or", "или"),
-    ("because", "потому что"),
-    ("if", "если"),
-    ("with", "с"),
-    ("without", "без"),
-    ("in", "в"),
-    ("on", "на"),
-    ("at", "у / в"),
-    ("to", "к / в"),
-    ("from", "из / от"),
-    ("for", "для"),
-    ("about", "о / про"),
-    ("very", "очень"),
-    ("also", "также"),
-    ("only", "только"),
-    ("now", "сейчас"),
-    ("then", "потом"),
-    ("today", "сегодня"),
-    ("tomorrow", "завтра"),
-    ("yesterday", "вчера"),
-    ("always", "всегда"),
-    ("never", "никогда"),
-    ("often", "часто"),
-    ("sometimes", "иногда"),
-    ("already", "уже"),
-    ("again", "снова"),
-    ("yes", "да"),
-    ("no", "нет"),
-    ("not", "не"),
-    ("all", "все / всё"),
-    ("some", "некоторые / немного"),
-    ("many", "много"),
-    ("much", "много"),
-    ("more", "больше"),
-    ("good", "хороший"),
-    ("bad", "плохой"),
-    ("big", "большой"),
-    ("small", "маленький"),
-    ("new", "новый"),
-    ("old", "старый"),
-    ("fast", "быстрый"),
-    ("slow", "медленный"),
-    ("easy", "лёгкий"),
-    ("hard", "трудный / твёрдый"),
-    ("happy", "счастливый"),
-    ("sad", "грустный"),
-    ("hot", "горячий"),
-    ("cold", "холодный"),
-    ("first", "первый"),
-    ("last", "последний"),
-    ("be", "быть"),
-    ("have", "иметь"),
-    ("do", "делать"),
-    ("go", "идти / ехать"),
-    ("come", "приходить"),
-    ("see", "видеть"),
-    ("know", "знать"),
-    ("think", "думать"),
-    ("want", "хотеть"),
-    ("need", "нуждаться"),
-    ("like", "нравиться"),
-    ("love", "любить"),
-    ("make", "делать / создавать"),
-    ("take", "брать"),
-    ("give", "давать"),
-    ("get", "получать"),
-    ("put", "класть"),
-    ("say", "говорить"),
-    ("tell", "рассказывать"),
-    ("ask", "спрашивать / просить"),
-    ("answer", "отвечать"),
-    ("work", "работать"),
-    ("play", "играть"),
-    ("learn", "учиться"),
-    ("teach", "учить"),
-    ("read", "читать"),
-    ("write", "писать"),
-    ("speak", "говорить"),
-    ("listen", "слушать"),
-    ("watch", "смотреть"),
-    ("eat", "есть"),
-    ("drink", "пить"),
-    ("sleep", "спать"),
-    ("live", "жить"),
-    ("help", "помогать"),
-    ("start", "начинать"),
-    ("stop", "останавливать"),
-    ("open", "открывать"),
-    ("close", "закрывать"),
-    ("buy", "покупать"),
-    ("sell", "продавать"),
-    ("find", "находить"),
-    ("lose", "терять"),
-    ("win", "побеждать"),
-    ("run", "бежать"),
-    ("walk", "ходить"),
-    ("sit", "сидеть"),
-    ("stand", "стоять"),
-    ("wait", "ждать"),
-    ("try", "пытаться"),
-    ("use", "использовать"),
-    ("show", "показывать"),
-    ("send", "отправлять"),
-    ("build", "строить"),
-    ("fix", "исправлять"),
-    ("check", "проверять"),
-    ("change", "менять"),
-    ("move", "двигаться / переезжать"),
-    ("time", "время"),
-    ("day", "день"),
-    ("night", "ночь"),
-    ("morning", "утро"),
-    ("evening", "вечер"),
-    ("week", "неделя"),
-    ("year", "год"),
-    ("people", "люди"),
-    ("man", "мужчина"),
-    ("woman", "женщина"),
-    ("child", "ребёнок"),
-    ("friend", "друг"),
-    ("family", "семья"),
-    ("home", "дом"),
-    ("house", "дом (здание)"),
-    ("room", "комната"),
-    ("door", "дверь"),
-    ("window", "окно"),
-    ("school", "школа"),
-    ("city", "город"),
-    ("country", "страна"),
-    ("world", "мир"),
-    ("water", "вода"),
-    ("food", "еда"),
-    ("money", "деньги"),
-    ("book", "книга"),
-    ("word", "слово"),
-    ("name", "имя"),
-    ("thing", "вещь"),
-    ("way", "путь / способ"),
-    ("game", "игра"),
-    ("computer", "компьютер"),
-    ("phone", "телефон"),
-    ("car", "машина"),
-    ("dog", "собака"),
-    ("cat", "кошка"),
-    ("sun", "солнце"),
-    ("tree", "дерево"),
-    ("hand", "рука"),
-    ("head", "голова"),
-    ("eye", "глаз"),
-    ("question", "вопрос"),
-    ("problem", "проблема"),
-    ("idea", "идея"),
-    ("story", "история"),
-    ("music", "музыка"),
-    ("language", "язык"),
-    ("english", "английский"),
-    ("code", "код"),
-    ("file", "файл"),
-    ("user", "пользователь"),
-    ("error", "ошибка"),
-    ("test", "тест"),
-    ("project", "проект"),
-    ("page", "страница"),
-    ("site", "сайт"),
-    ("server", "сервер"),
-    ("program", "программа"),
-    ("button", "кнопка"),
-    ("screen", "экран"),
-    ("one", "один"),
-    ("two", "два"),
-    ("three", "три"),
-    ("four", "четыре"),
-    ("five", "пять"),
-    ("ten", "десять"),
-    ("black", "чёрный"),
-    ("white", "белый"),
-    ("red", "красный"),
-    ("blue", "синий"),
-    ("green", "зелёный"),
-];
 
-/// Мини-уроки грамматики A1–A2.
-const ENGLISH_LESSONS: &[&str] = &[
-    "I am / you are / he is — глагол be меняется по лицам.",
-    "Present Simple: I play, but he plays (у he/she/it добавляется -s).",
-    "Past Simple: play -> played, но go -> went, see -> saw.",
-    "a / an — один любой предмет, the — конкретный, уже известный.",
-    "Множественное число: cat -> cats, box -> boxes, city -> cities.",
-    "Вопрос: Do you like it? / Where do you live?",
-    "can — могу, must — должен, should — стоит / надо бы.",
-    "Порядок слов: кто + что делает + что. I read a book.",
-];
 
-/// Английский уровня B1: слова посложнее.
-const ENGLISH_B1: &[(&str, &str)] = &[
-    ("actually", "на самом деле"),
-    ("probably", "вероятно"),
-    ("especially", "особенно"),
-    ("instead", "вместо этого"),
-    ("although", "хотя"),
-    ("however", "однако"),
-    ("therefore", "поэтому"),
-    ("available", "доступный"),
-    ("important", "важный"),
-    ("different", "другой / разный"),
-    ("possible", "возможный"),
-    ("necessary", "необходимый"),
-    ("recent", "недавний"),
-    ("certain", "определённый / уверенный"),
-    ("common", "обычный / распространённый"),
-    ("develop", "разрабатывать"),
-    ("improve", "улучшать"),
-    ("increase", "увеличивать"),
-    ("reduce", "уменьшать"),
-    ("allow", "разрешать"),
-    ("prevent", "предотвращать"),
-    ("avoid", "избегать"),
-    ("consider", "рассматривать / считать"),
-    ("describe", "описывать"),
-    ("explain", "объяснять"),
-    ("suggest", "предлагать"),
-    ("require", "требовать"),
-    ("include", "включать"),
-    ("provide", "предоставлять"),
-    ("support", "поддерживать"),
-    ("manage", "управлять / справляться"),
-    ("environment", "окружение / среда"),
-    ("experience", "опыт"),
-    ("knowledge", "знания"),
-    ("decision", "решение"),
-    ("result", "результат"),
-    ("reason", "причина"),
-    ("purpose", "цель"),
-    ("advantage", "преимущество"),
-    ("disadvantage", "недостаток"),
-    ("behavior", "поведение"),
-    ("feature", "функция / особенность"),
-    ("issue", "проблема / вопрос"),
-    ("solution", "решение (проблемы)"),
-    ("attempt", "попытка"),
-    ("safety", "безопасность"),
-    ("danger", "опасность"),
-    ("risk", "риск"),
-    ("threat", "угроза"),
-    ("secure", "безопасный / защищать"),
-    ("protect", "защищать"),
-    ("private", "частный / личный"),
-    ("public", "публичный"),
-    ("secret", "секрет"),
-    ("hidden", "скрытый"),
-    ("unknown", "неизвестный"),
-    ("careful", "осторожный"),
-    ("serious", "серьёзный"),
-    ("simple", "простой"),
-    ("complex", "сложный"),
-    ("correct", "правильный"),
-    ("wrong", "неправильный"),
-    ("true", "верный"),
-    ("false", "ложный"),
-    ("level", "уровень"),
-    ("grade", "оценка"),
-    ("score", "счёт / баллы"),
-    ("lesson", "урок"),
-    ("skill", "навык"),
-    ("future", "будущее"),
-    ("past", "прошлое"),
-    ("present", "настоящее / подарок"),
-    ("quickly", "быстро"),
-    ("slowly", "медленно"),
-    ("carefully", "осторожно"),
-    ("easily", "легко"),
-    ("almost", "почти"),
-    ("already", "уже"),
-    ("still", "всё ещё"),
-    ("yet", "ещё (в вопросах/отрицаниях)"),
-    ("during", "во время"),
-    ("before", "перед / до"),
-    ("after", "после"),
-    ("between", "между"),
-    ("through", "через"),
-    ("against", "против"),
-    ("towards", "по направлению к"),
-];
 
-const ENGLISH_B1_LESSONS: &[&str] = &[
-    "Present Perfect: I have finished — сделал и результат важен сейчас.",
-    "will / going to: I will help (решил сейчас), I am going to study (план).",
-    "If + present, will: If it rains, we will stay home.",
-    "Passive: The file was deleted — файл был удалён (кто — неважно).",
-    "Comparatives: bigger, more careful, the best.",
-    "used to: I used to play — раньше играл, а теперь нет.",
-];
 
-const PYTHON_GO_LESSONS: &[&str] = &[
-    "Python: pickle и eval на чужих данных = чужой код у тебя дома.",
-    "Python: subprocess списком аргументов, без shell=True.",
-    "Python: секреты — модуль secrets, а не random.",
-    "Go: crypto/rand для секретов, math/rand предсказуем.",
-    "Go: SQL только с параметрами (?), не через fmt.Sprintf.",
-    "Везде: чужие данные проверяй, свои секреты прячь в окружение.",
-];
 
 #[derive(Default)]
 struct Brain {
@@ -1514,6 +1141,7 @@ fn find_english_terms(content: &str, learned: &[(String, String)]) -> Vec<(Strin
         .iter()
         .chain(ENGLISH_A1_A2.iter())
         .chain(ENGLISH_B1.iter())
+        .chain(ENGLISH_B2.iter())
         .map(|(en, ru)| (en.to_string(), ru.to_string()))
         .chain(learned.iter().cloned())
         .collect();
@@ -1576,7 +1204,7 @@ fn collect_text(root: &Path, budget: &mut usize) -> String {
 /// Мини-квиз по английскому: 5 слов, 3 варианта ответа.
 /// Учится и человек, и маленький ИИ: лучший счёт он запоминает.
 fn quiz_pick(seed: u64, count: usize) -> Vec<usize> {
-    let total = ENGLISH_A1_A2.len() + ENGLISH_B1.len() + ENGLISH_WORDS.len();
+    let total = ENGLISH_A1_A2.len() + ENGLISH_B1.len() + ENGLISH_B2.len() + ENGLISH_WORDS.len();
     let mut picked = Vec::new();
     let mut state = seed.wrapping_add(0x9e3779b97f4a7c15);
     while picked.len() < count.min(total) {
@@ -1596,8 +1224,10 @@ fn quiz_word(index: usize) -> (&'static str, &'static str) {
         ENGLISH_WORDS[index]
     } else if index < ENGLISH_WORDS.len() + ENGLISH_A1_A2.len() {
         ENGLISH_A1_A2[index - ENGLISH_WORDS.len()]
-    } else {
+    } else if index < ENGLISH_WORDS.len() + ENGLISH_A1_A2.len() + ENGLISH_B1.len() {
         ENGLISH_B1[index - ENGLISH_WORDS.len() - ENGLISH_A1_A2.len()]
+    } else {
+        ENGLISH_B2[index - ENGLISH_WORDS.len() - ENGLISH_A1_A2.len() - ENGLISH_B1.len()]
     }
 }
 
@@ -1607,7 +1237,7 @@ fn run_quiz() {
         .map(|d| d.as_secs())
         .unwrap_or(42);
     let questions = quiz_pick(seed, 5);
-    let total_words = ENGLISH_A1_A2.len() + ENGLISH_B1.len() + ENGLISH_WORDS.len();
+    let total_words = ENGLISH_A1_A2.len() + ENGLISH_B1.len() + ENGLISH_B2.len() + ENGLISH_WORDS.len();
     let mut score = 0u32;
     println!("{}", tr("🧠 Квиз по английскому! 5 слов, выбирай номер перевода.", "🧠 English quiz! 5 words, pick the translation number."));
     for (number, &index) in questions.iter().enumerate() {
@@ -1690,6 +1320,16 @@ fn print_brain() {
         ENGLISH_B1.len(),
         tr("слов", "words")
     );
+    println!(
+        "  {}: {} {} (approach, vulnerable, reliable, ...)",
+        tr("Плюс английский B2", "Plus B2 English"),
+        ENGLISH_B2.len(),
+        tr("слов", "words")
+    );
+    println!("\n{}", tr("Уроки белого хакера и кода:", "White-hat and code lessons:"));
+    for lesson in HACKER_LESSONS.iter().chain(CODE_LESSONS.iter()) {
+        println!("  • {lesson}");
+    }
     println!("\n{}", tr("Уроки Python и Go:", "Python and Go lessons:"));
     for lesson in PYTHON_GO_LESSONS {
         println!("  • {lesson}");
@@ -1957,42 +1597,107 @@ fn render_html(findings: &[Finding], root: &Path, works: &[Work]) -> String {
         r#"<!DOCTYPE html>
 <html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Open Fix — отчёт</title>
+<title>Open Fix</title>
 <style>
-*{{box-sizing:border-box}} body{{margin:0;background:#000;color:#fff;font-family:system-ui,sans-serif;padding:22px}}
-.shell{{border:5px solid #fff;border-radius:42px;overflow:hidden;max-width:1240px;margin:0 auto;min-height:calc(100vh - 44px)}}
-header{{display:flex;align-items:center;gap:16px;border-bottom:5px solid #fff;padding:18px 28px}}
-.logo{{font-size:38px}} header h1{{margin:0;letter-spacing:4px;font-size:30px}} .noise{{margin-left:auto;opacity:.85;font-size:20px}}
-main{{display:grid;grid-template-columns:1fr 1fr;gap:26px;padding:28px;align-items:start}}
-@media(max-width:820px){{main{{grid-template-columns:1fr}}}}
-.panel{{border:4px solid #fff;border-radius:34px;padding:24px;min-height:520px}}
+*{{box-sizing:border-box}}
+body{{margin:0;background:#000;color:#fff;font-family:system-ui,sans-serif;padding:16px}}
+body.light{{background:#fff;color:#000}}
+.shell{{border:5px solid currentColor;border-radius:42px;overflow:hidden;width:100%;max-width:none;min-height:calc(100vh - 32px)}}
+header{{display:flex;align-items:center;gap:16px;border-bottom:5px solid currentColor;padding:16px 30px;flex-wrap:wrap}}
+.logo{{font-size:40px}} header h1{{margin:0;letter-spacing:5px;font-size:32px}}
+.noise{{margin-left:auto;opacity:.85;font-size:20px}}
+nav{{display:flex;gap:12px;padding:18px 30px 0;flex-wrap:wrap}}
+nav button{{background:transparent;color:inherit;border:3px solid currentColor;border-radius:999px;
+padding:10px 26px;font-size:18px;cursor:pointer;font-weight:700}}
+nav button.active{{background:#fff;color:#000}}
+body.light nav button.active{{background:#000;color:#fff}}
+main{{padding:24px 30px 30px}}
+.tab{{display:none}} .tab.open{{display:block}}
+.grid{{display:grid;grid-template-columns:1fr 1fr;gap:26px;align-items:start}}
+@media(max-width:900px){{.grid{{grid-template-columns:1fr}}}}
+.panel{{border:4px solid currentColor;border-radius:34px;padding:24px;min-height:480px}}
 .panel h2{{margin:0 0 18px;letter-spacing:2px}}
-.card{{border:3px solid #fff;border-radius:26px;padding:16px 18px;margin-bottom:14px}}
-.grade{{font-size:84px;font-weight:800;line-height:1}} .bar{{font-family:monospace;letter-spacing:2px}}
-.level{{opacity:.75;font-family:monospace}} .advice{{opacity:.9}} .context{{opacity:.7}}
-.tag{{border:2px solid #fff;border-radius:999px;padding:2px 10px;font-size:13px}}
+.card{{border:3px solid currentColor;border-radius:26px;padding:16px 18px;margin-bottom:14px}}
+.grade{{font-size:96px;font-weight:800;line-height:1}}
+.bar{{font-family:monospace;letter-spacing:2px;font-size:18px}}
+.level{{opacity:.75;font-family:monospace}} .advice{{opacity:.92}} .context{{opacity:.7}}
+.tag{{border:2px solid currentColor;border-radius:999px;padding:2px 10px;font-size:13px}}
 .author{{opacity:.7}} h3{{margin:6px 0}}
+.works{{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:18px}}
+.setrow{{display:flex;gap:12px;align-items:center;margin:16px 0;flex-wrap:wrap}}
+.setrow button{{background:transparent;color:inherit;border:3px solid currentColor;border-radius:999px;padding:8px 20px;cursor:pointer;font-size:16px}}
+code{{border:2px solid currentColor;border-radius:10px;padding:2px 8px}}
 </style></head><body>
 <div class="shell">
-<header><div class="logo">✿</div><h1>OPEN FIX</h1><div class="noise">░▒▓▒░</div></header>
+<header><div class="logo">✿</div><h1>OPEN FIX</h1><div class="noise">░▒▓▒░ ░▒▓▒░</div></header>
+<nav>
+<button class="active" onclick="showTab('code',this)">Код</button>
+<button onclick="showTab('projects',this)">Проекты</button>
+<button onclick="showTab('works',this)">Работы</button>
+<button onclick="showTab('brain',this)">🧠 ИИ</button>
+<button onclick="showTab('settings',this)">Настройки</button>
+</nav>
 <main>
-<section class="panel">
-<h2>Проверка</h2>
+<section id="tab-code" class="tab open"><div class="grid">
+<div class="panel"><h2>Проверка</h2>
 <div class="grade">{letter}</div>
 <p class="bar">[{bar}] {score}/100</p>
 <p>{}</p>
 <p>HIGH: {} · MEDIUM: {} · LOW: {} · всего проблем: {}</p>
-{cards}
+</div>
+<div class="panel"><h2>Находки в коде</h2>{cards}</div>
+</div></section>
+
+<section id="tab-projects" class="tab">
+<div class="panel"><h2>Проекты</h2>
+<p>Проверяй папку проекта, файл .exe или сайт по ссылке:</p>
+<p><code>open-fix --web путь/к/проекту</code></p>
+<p><code>open-fix --gui program.exe</code></p>
+<p><code>open-fix https://твой-сайт.example</code></p>
+<p>Поддерживаются C++, Rust, Python, Go и сайты (HTML/JS/TS/PHP).</p>
+</div></section>
+
+<section id="tab-works" class="tab">
+<h2>Работы: свои и чужие</h2>
+<p>Выставить свою: <code>open-fix --publish "Название" путь</code></p>
+<div class="works">{gallery}</div>
 </section>
-<section class="panel">
-<h2>Работы</h2>
-<p>Свои и чужие работы сообщества.</p>
-{gallery}
-<article class="card"><h3>🧠 Маленький ИИ</h3>
-<p>Знает уроки C++, Rust, сайтов и английский A1–B1. Учится на каждом скане.</p></article>
-</section>
+
+<section id="tab-brain" class="tab"><div class="grid">
+<div class="panel"><h2>🧠 Маленький ИИ</h2>
+<p>Уроки C++, Rust, сайтов, Python, Go и безопасности.</p>
+<p>Английский A1, A2, B1 и B2 — больше 350 слов.</p>
+<p>Понимает контекст кода: комментарии, заглушки, тесты, функции.</p>
+<p><code>open-fix --brain</code> · <code>open-fix --quiz</code> · <code>open-fix --word actually</code></p>
+</div>
+<div class="panel"><h2>Как он умнеет у всех</h2>
+<p>Знания лежат в файле <code>src/brain.rs</code>. Мы учим его новому,
+заливаем на GitHub — и он умнее сразу у каждого, кто скачал Open Fix.</p>
+<p>Личная тетрадка хозяина: <code>~/.open-fix-brain.txt</code></p>
+</div>
+</div></section>
+
+<section id="tab-settings" class="tab">
+<div class="panel"><h2>Настройки</h2>
+<div class="setrow"><span>Тема:</span>
+<button onclick="document.body.classList.remove('light')">Чёрная 🖤</button>
+<button onclick="document.body.classList.add('light')">Белая 🤍</button></div>
+<div class="setrow"><span>Язык интерфейса программы:</span>
+<code>open-fix --lang en</code><code>open-fix --lang ru</code></div>
+<div class="setrow"><span>Режимы:</span>
+<code>--gui</code><code>--tui</code><code>--web</code><code>--json</code></div>
+</div></section>
 </main>
-</div></body></html>"#,
+</div>
+<script>
+function showTab(name, btn) {{
+  document.querySelectorAll('.tab').forEach(function(el){{ el.classList.remove('open'); }});
+  document.querySelectorAll('nav button').forEach(function(el){{ el.classList.remove('active'); }});
+  document.getElementById('tab-' + name).classList.add('open');
+  btn.classList.add('active');
+}}
+</script>
+</body></html>"#,
         html_escape(&root.to_string_lossy()),
         findings.iter().filter(|f| f.level == "HIGH").count(),
         findings.iter().filter(|f| f.level == "MEDIUM").count(),
