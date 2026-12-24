@@ -1,0 +1,3 @@
+# Public Telegram channels to read, one username per line.
+# Links like https://t.me/Sternenko also work. Add your own sources.
+ssternenko
