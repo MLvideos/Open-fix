@@ -853,6 +853,105 @@ fn brain_teach(pair: &str) -> bool {
     true
 }
 
+
+// ---------------------------------------------------------------------------
+// Проверка сайта по ссылке: один обычный GET-запрос, как браузер.
+// Смотрим защитные заголовки и сканируем HTML теми же правилами.
+// Проверяй свои сайты или те, где у тебя есть разрешение.
+// ---------------------------------------------------------------------------
+
+fn header_finding(level: &'static str, path: &Path, description: &'static str, advice: &'static str) -> Finding {
+    Finding { level, path: path.to_path_buf(), line: 1, description, advice }
+}
+
+fn check_headers(headers: &str, is_https: bool, path: &Path) -> Vec<Finding> {
+    let lower = headers.to_lowercase();
+    let mut findings = Vec::new();
+    if !lower.contains("content-security-policy") {
+        findings.push(header_finding("MEDIUM", path,
+            "Нет заголовка Content-Security-Policy (CSP)",
+            "Добавь CSP: он запрещает чужие скрипты и сильно мешает XSS."));
+    }
+    if !lower.contains("x-content-type-options") {
+        findings.push(header_finding("LOW", path,
+            "Нет заголовка X-Content-Type-Options: nosniff",
+            "Добавь его, чтобы браузер не угадывал тип файлов сам."));
+    }
+    if !lower.contains("x-frame-options") && !lower.contains("frame-ancestors") {
+        findings.push(header_finding("MEDIUM", path,
+            "Сайт можно встроить в чужой iframe (clickjacking)",
+            "Добавь X-Frame-Options: DENY или CSP frame-ancestors 'self'."));
+    }
+    if is_https && !lower.contains("strict-transport-security") {
+        findings.push(header_finding("LOW", path,
+            "Нет HSTS: браузер может один раз зайти по http",
+            "Добавь Strict-Transport-Security, чтобы всегда был только https."));
+    }
+    for line in lower.lines() {
+        if line.starts_with("set-cookie:") {
+            if !line.contains("httponly") {
+                findings.push(header_finding("MEDIUM", path,
+                    "Cookie без HttpOnly: её может украсть XSS-скрипт",
+                    "Ставь HttpOnly на сессионные cookie."));
+            }
+            if is_https && !line.contains("secure") {
+                findings.push(header_finding("MEDIUM", path,
+                    "Cookie без Secure: может улететь по http",
+                    "Ставь Secure, чтобы cookie ходила только по https."));
+            }
+            if !line.contains("samesite") {
+                findings.push(header_finding("LOW", path,
+                    "Cookie без SameSite: риск CSRF",
+                    "Ставь SameSite=Lax или Strict."));
+            }
+        }
+        if line.starts_with("server:") || line.starts_with("x-powered-by:") {
+            findings.push(header_finding("LOW", path,
+                "Сервер рассказывает о себе в заголовках (версия/технология)",
+                "Убери Server и X-Powered-By: атакующему меньше подсказок."));
+        }
+    }
+    findings
+}
+
+fn scan_url(url: &str) -> Result<Vec<Finding>, String> {
+    let is_https = url.starts_with("https://");
+    if !is_https && !url.starts_with("http://") {
+        return Err("Ссылка должна начинаться с http:// или https://".to_string());
+    }
+    let header_file = env::temp_dir().join(format!("open-fix-headers-{}.txt", std::process::id()));
+    let output = std::process::Command::new("curl")
+        .args([
+            "-sL",
+            "--max-time", "15",
+            "-A", "OpenFix-Scanner/0.1 (security check)",
+            "-D", header_file.to_str().unwrap_or("open-fix-headers.txt"),
+            url,
+        ])
+        .output()
+        .map_err(|_| "Не нашёл curl: он нужен для проверки по ссылке.".to_string())?;
+    let headers = fs::read_to_string(&header_file).unwrap_or_default();
+    let _ = fs::remove_file(&header_file);
+    if output.stdout.is_empty() {
+        return Err(format!("Сайт не ответил или пустой: {url}"));
+    }
+    let body = String::from_utf8_lossy(&output.stdout);
+    let path = PathBuf::from(url);
+    let mut findings = check_headers(&headers, is_https, &path);
+    if !is_https {
+        findings.push(header_finding("HIGH", &path,
+            "Сайт работает по http без шифрования",
+            "Включи https: иначе пароли и данные видны по пути."));
+    }
+    // CSP уже проверили по заголовкам, не дублируем находку из HTML.
+    findings.extend(
+        scan_content(&body, "html", &path)
+            .into_iter()
+            .filter(|f| !f.description.contains("Content-Security-Policy (CSP)")),
+    );
+    Ok(findings)
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let json = args.iter().any(|arg| arg == "--json");
@@ -876,16 +975,26 @@ fn main() -> ExitCode {
         .collect();
     if paths.len() != 1 {
         println!("Open Fix: проверка C++ и Rust проектов на проблемы безопасности");
-        println!("Использование: open-fix [--json | --tui | --gui] /путь/к/проекту-или-файлу.exe");
+        println!("Использование: open-fix [--json | --tui | --gui] /путь/к/проекту | файл.exe | https://сайт");
         println!("             open-fix --brain | --teach \"word=перевод\"");
         return ExitCode::from(2);
     }
     let root = PathBuf::from(paths[0]);
-    if !root.exists() {
-        println!("Путь не найден: {}", root.display());
-        return ExitCode::from(2);
-    }
-    let findings = scan_path(&root);
+    let findings = if paths[0].starts_with("http://") || paths[0].starts_with("https://") {
+        match scan_url(paths[0]) {
+            Ok(findings) => findings,
+            Err(message) => {
+                println!("{message}");
+                return ExitCode::from(2);
+            }
+        }
+    } else {
+        if !root.exists() {
+            println!("Путь не найден: {}", root.display());
+            return ExitCode::from(2);
+        }
+        scan_path(&root)
+    };
     let brain = brain_learn(&findings);
     if gui {
         run_gui(&findings, &root);
@@ -1044,6 +1153,15 @@ mod tests {
         assert!(RUST_LESSONS.len() >= 5);
         assert!(WEB_LESSONS.len() >= 5);
         assert!(ENGLISH_WORDS.len() >= 10);
+    }
+
+    #[test]
+    fn check_headers_flags_missing_protection_and_bad_cookies() {
+        let headers = "HTTP/2 200\r\nserver: Apache/2.4\r\nset-cookie: session=abc\r\n";
+        let findings = check_headers(headers, true, Path::new("https://example.com"));
+        assert!(findings.iter().any(|f| f.description.contains("CSP")));
+        assert!(findings.iter().any(|f| f.description.contains("HttpOnly")));
+        assert!(findings.iter().any(|f| f.description.contains("clickjacking")));
     }
 
     #[test]
