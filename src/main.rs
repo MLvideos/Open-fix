@@ -1166,6 +1166,8 @@ struct Brain {
     seen: Vec<(String, u32)>,
     /// Английские слова, которым его научил пользователь.
     words: Vec<(String, String)>,
+    /// Лучший результат квиза по английскому.
+    quiz_best: u32,
 }
 
 fn brain_path() -> PathBuf {
@@ -1186,6 +1188,9 @@ fn brain_parse(text: &str) -> Brain {
             ["word", english, translation] => {
                 brain.words.push((english.to_string(), translation.to_string()));
             }
+            ["quiz", best] => {
+                brain.quiz_best = best.parse().unwrap_or(0);
+            }
             _ => {}
         }
     }
@@ -1199,6 +1204,9 @@ fn brain_serialize(brain: &Brain) -> String {
     }
     for (english, translation) in &brain.words {
         out.push_str(&format!("word\t{english}\t{translation}\n"));
+    }
+    if brain.quiz_best > 0 {
+        out.push_str(&format!("quiz\t{}\n", brain.quiz_best));
     }
     out
 }
@@ -1327,6 +1335,80 @@ fn collect_text(root: &Path, budget: &mut usize) -> String {
     out
 }
 
+
+/// Мини-квиз по английскому: 5 слов, 3 варианта ответа.
+/// Учится и человек, и маленький ИИ: лучший счёт он запоминает.
+fn quiz_pick(seed: u64, count: usize) -> Vec<usize> {
+    let total = ENGLISH_A1_A2.len() + ENGLISH_WORDS.len();
+    let mut picked = Vec::new();
+    let mut state = seed.wrapping_add(0x9e3779b97f4a7c15);
+    while picked.len() < count.min(total) {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        let index = (state % total as u64) as usize;
+        if !picked.contains(&index) {
+            picked.push(index);
+        }
+    }
+    picked
+}
+
+fn quiz_word(index: usize) -> (&'static str, &'static str) {
+    if index < ENGLISH_WORDS.len() {
+        ENGLISH_WORDS[index]
+    } else {
+        ENGLISH_A1_A2[index - ENGLISH_WORDS.len()]
+    }
+}
+
+fn run_quiz() {
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(42);
+    let questions = quiz_pick(seed, 5);
+    let total_words = ENGLISH_A1_A2.len() + ENGLISH_WORDS.len();
+    let mut score = 0u32;
+    println!("{}", tr("🧠 Квиз по английскому! 5 слов, выбирай номер перевода.", "🧠 English quiz! 5 words, pick the translation number."));
+    for (number, &index) in questions.iter().enumerate() {
+        let (english, correct) = quiz_word(index);
+        let wrong1 = quiz_word((index + 37) % total_words).1;
+        let wrong2 = quiz_word((index + 91) % total_words).1;
+        let mut options = vec![correct, wrong1, wrong2];
+        options.rotate_left((seed as usize + number) % 3);
+        println!("\n{}. {} — ?", number + 1, english);
+        for (i, option) in options.iter().enumerate() {
+            println!("   {}) {}", i + 1, option);
+        }
+        print!("> ");
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
+        let mut input = String::new();
+        if std::io::stdin().read_line(&mut input).unwrap_or(0) == 0 {
+            break;
+        }
+        let chosen = input.trim().parse::<usize>().unwrap_or(0);
+        if chosen >= 1 && options.get(chosen - 1) == Some(&correct) {
+            score += 1;
+            println!("✓ {}", tr("Верно!", "Correct!"));
+        } else {
+            println!("✗ {}: {english} — {correct}", tr("Не совсем. Правильно", "Not quite. Correct"));
+        }
+    }
+    let mut brain = brain_load();
+    let record = score > brain.quiz_best;
+    if record {
+        brain.quiz_best = score;
+        brain_save(&brain);
+    }
+    println!(
+        "\n{}: {score}/5{}",
+        tr("Счёт", "Score"),
+        if record { tr(" — новый рекорд! 🏆", " — new record! 🏆") } else { "" }
+    );
+}
+
 fn print_brain() {
     let brain = brain_load();
     println!("{}", tr("🧠 Маленький локальный ИИ Open Fix", "🧠 The little local AI of Open Fix"));
@@ -1360,6 +1442,9 @@ fn print_brain() {
         ENGLISH_A1_A2.len(),
         tr("слов", "words")
     );
+    if brain.quiz_best > 0 {
+        println!("  {}: {}/5", tr("Рекорд квиза по английскому", "English quiz record"), brain.quiz_best);
+    }
     println!("\n{}", tr("Уроки английского A1–A2:", "English A1-A2 lessons:"));
     for lesson in ENGLISH_LESSONS {
         println!("  • {lesson}");
@@ -1518,6 +1603,10 @@ fn main() -> ExitCode {
     let json = args.iter().any(|arg| arg == "--json");
     let tui = args.iter().any(|arg| arg == "--tui");
     let gui = args.iter().any(|arg| arg == "--gui");
+    if args.iter().any(|arg| arg == "--quiz") {
+        run_quiz();
+        return ExitCode::SUCCESS;
+    }
     if args.iter().any(|arg| arg == "--brain") {
         print_brain();
         return ExitCode::SUCCESS;
@@ -1840,6 +1929,16 @@ mod tests {
         let terms = find_english_terms("my friend lives in a big house", &[]);
         assert!(terms.iter().any(|(en, _)| en == "friend"));
         assert!(terms.iter().any(|(en, _)| en == "house"));
+    }
+
+    #[test]
+    fn quiz_picks_distinct_words() {
+        let picked = quiz_pick(12345, 5);
+        assert_eq!(picked.len(), 5);
+        let mut sorted = picked.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), 5);
     }
 
     #[test]
