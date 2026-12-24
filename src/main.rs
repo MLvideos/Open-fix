@@ -944,6 +944,222 @@ const ENGLISH_WORDS: &[(&str, &str)] = &[
     ("trust", "доверие"),
 ];
 
+/// Базовый английский уровня A1–A2: самые частые слова.
+const ENGLISH_A1_A2: &[(&str, &str)] = &[
+    ("i", "я"),
+    ("you", "ты / вы"),
+    ("he", "он"),
+    ("she", "она"),
+    ("it", "оно / это"),
+    ("we", "мы"),
+    ("they", "они"),
+    ("my", "мой"),
+    ("your", "твой"),
+    ("this", "этот"),
+    ("that", "тот"),
+    ("here", "здесь"),
+    ("there", "там"),
+    ("what", "что"),
+    ("where", "где"),
+    ("when", "когда"),
+    ("who", "кто"),
+    ("why", "почему"),
+    ("how", "как"),
+    ("and", "и"),
+    ("but", "но"),
+    ("or", "или"),
+    ("because", "потому что"),
+    ("if", "если"),
+    ("with", "с"),
+    ("without", "без"),
+    ("in", "в"),
+    ("on", "на"),
+    ("at", "у / в"),
+    ("to", "к / в"),
+    ("from", "из / от"),
+    ("for", "для"),
+    ("about", "о / про"),
+    ("very", "очень"),
+    ("also", "также"),
+    ("only", "только"),
+    ("now", "сейчас"),
+    ("then", "потом"),
+    ("today", "сегодня"),
+    ("tomorrow", "завтра"),
+    ("yesterday", "вчера"),
+    ("always", "всегда"),
+    ("never", "никогда"),
+    ("often", "часто"),
+    ("sometimes", "иногда"),
+    ("already", "уже"),
+    ("again", "снова"),
+    ("yes", "да"),
+    ("no", "нет"),
+    ("not", "не"),
+    ("all", "все / всё"),
+    ("some", "некоторые / немного"),
+    ("many", "много"),
+    ("much", "много"),
+    ("more", "больше"),
+    ("good", "хороший"),
+    ("bad", "плохой"),
+    ("big", "большой"),
+    ("small", "маленький"),
+    ("new", "новый"),
+    ("old", "старый"),
+    ("fast", "быстрый"),
+    ("slow", "медленный"),
+    ("easy", "лёгкий"),
+    ("hard", "трудный / твёрдый"),
+    ("happy", "счастливый"),
+    ("sad", "грустный"),
+    ("hot", "горячий"),
+    ("cold", "холодный"),
+    ("first", "первый"),
+    ("last", "последний"),
+    ("be", "быть"),
+    ("have", "иметь"),
+    ("do", "делать"),
+    ("go", "идти / ехать"),
+    ("come", "приходить"),
+    ("see", "видеть"),
+    ("know", "знать"),
+    ("think", "думать"),
+    ("want", "хотеть"),
+    ("need", "нуждаться"),
+    ("like", "нравиться"),
+    ("love", "любить"),
+    ("make", "делать / создавать"),
+    ("take", "брать"),
+    ("give", "давать"),
+    ("get", "получать"),
+    ("put", "класть"),
+    ("say", "говорить"),
+    ("tell", "рассказывать"),
+    ("ask", "спрашивать / просить"),
+    ("answer", "отвечать"),
+    ("work", "работать"),
+    ("play", "играть"),
+    ("learn", "учиться"),
+    ("teach", "учить"),
+    ("read", "читать"),
+    ("write", "писать"),
+    ("speak", "говорить"),
+    ("listen", "слушать"),
+    ("watch", "смотреть"),
+    ("eat", "есть"),
+    ("drink", "пить"),
+    ("sleep", "спать"),
+    ("live", "жить"),
+    ("help", "помогать"),
+    ("start", "начинать"),
+    ("stop", "останавливать"),
+    ("open", "открывать"),
+    ("close", "закрывать"),
+    ("buy", "покупать"),
+    ("sell", "продавать"),
+    ("find", "находить"),
+    ("lose", "терять"),
+    ("win", "побеждать"),
+    ("run", "бежать"),
+    ("walk", "ходить"),
+    ("sit", "сидеть"),
+    ("stand", "стоять"),
+    ("wait", "ждать"),
+    ("try", "пытаться"),
+    ("use", "использовать"),
+    ("show", "показывать"),
+    ("send", "отправлять"),
+    ("build", "строить"),
+    ("fix", "исправлять"),
+    ("check", "проверять"),
+    ("change", "менять"),
+    ("move", "двигаться / переезжать"),
+    ("time", "время"),
+    ("day", "день"),
+    ("night", "ночь"),
+    ("morning", "утро"),
+    ("evening", "вечер"),
+    ("week", "неделя"),
+    ("year", "год"),
+    ("people", "люди"),
+    ("man", "мужчина"),
+    ("woman", "женщина"),
+    ("child", "ребёнок"),
+    ("friend", "друг"),
+    ("family", "семья"),
+    ("home", "дом"),
+    ("house", "дом (здание)"),
+    ("room", "комната"),
+    ("door", "дверь"),
+    ("window", "окно"),
+    ("school", "школа"),
+    ("city", "город"),
+    ("country", "страна"),
+    ("world", "мир"),
+    ("water", "вода"),
+    ("food", "еда"),
+    ("money", "деньги"),
+    ("book", "книга"),
+    ("word", "слово"),
+    ("name", "имя"),
+    ("thing", "вещь"),
+    ("way", "путь / способ"),
+    ("game", "игра"),
+    ("computer", "компьютер"),
+    ("phone", "телефон"),
+    ("car", "машина"),
+    ("dog", "собака"),
+    ("cat", "кошка"),
+    ("sun", "солнце"),
+    ("tree", "дерево"),
+    ("hand", "рука"),
+    ("head", "голова"),
+    ("eye", "глаз"),
+    ("question", "вопрос"),
+    ("problem", "проблема"),
+    ("idea", "идея"),
+    ("story", "история"),
+    ("music", "музыка"),
+    ("language", "язык"),
+    ("english", "английский"),
+    ("code", "код"),
+    ("file", "файл"),
+    ("user", "пользователь"),
+    ("error", "ошибка"),
+    ("test", "тест"),
+    ("project", "проект"),
+    ("page", "страница"),
+    ("site", "сайт"),
+    ("server", "сервер"),
+    ("program", "программа"),
+    ("button", "кнопка"),
+    ("screen", "экран"),
+    ("one", "один"),
+    ("two", "два"),
+    ("three", "три"),
+    ("four", "четыре"),
+    ("five", "пять"),
+    ("ten", "десять"),
+    ("black", "чёрный"),
+    ("white", "белый"),
+    ("red", "красный"),
+    ("blue", "синий"),
+    ("green", "зелёный"),
+];
+
+/// Мини-уроки грамматики A1–A2.
+const ENGLISH_LESSONS: &[&str] = &[
+    "I am / you are / he is — глагол be меняется по лицам.",
+    "Present Simple: I play, but he plays (у he/she/it добавляется -s).",
+    "Past Simple: play -> played, но go -> went, see -> saw.",
+    "a / an — один любой предмет, the — конкретный, уже известный.",
+    "Множественное число: cat -> cats, box -> boxes, city -> cities.",
+    "Вопрос: Do you like it? / Where do you live?",
+    "can — могу, must — должен, should — стоит / надо бы.",
+    "Порядок слов: кто + что делает + что. I read a book.",
+];
+
 #[derive(Default)]
 struct Brain {
     /// Сколько раз встречалась каждая проблема.
@@ -1052,6 +1268,7 @@ fn find_english_terms(content: &str, learned: &[(String, String)]) -> Vec<(Strin
     let mut found: Vec<(String, String)> = Vec::new();
     let glossary: Vec<(String, String)> = ENGLISH_WORDS
         .iter()
+        .chain(ENGLISH_A1_A2.iter())
         .map(|(en, ru)| (en.to_string(), ru.to_string()))
         .chain(learned.iter().cloned())
         .collect();
@@ -1136,6 +1353,16 @@ fn print_brain() {
     }
     for (english, translation) in &brain.words {
         println!("  • {english} — {translation} (научил ты)");
+    }
+    println!(
+        "  {}: {} {} (house, because, yesterday, friend, ...)",
+        tr("Плюс базовый английский A1–A2", "Plus basic A1-A2 English"),
+        ENGLISH_A1_A2.len(),
+        tr("слов", "words")
+    );
+    println!("\n{}", tr("Уроки английского A1–A2:", "English A1-A2 lessons:"));
+    for lesson in ENGLISH_LESSONS {
+        println!("  • {lesson}");
     }
     println!("\nНаучить новому слову: open-fix --teach \"exploit=эксплойт\"");
     let conclusions: Vec<_> = brain.seen.iter().filter(|(_, count)| *count >= 2).collect();
@@ -1400,6 +1627,7 @@ fn main() -> ExitCode {
     if !terms.is_empty() {
         let list: Vec<String> = terms
             .iter()
+            .filter(|(en, _)| en.len() > 2)
             .take(8)
             .map(|(en, ru)| format!("{en} ({ru})"))
             .collect();
@@ -1598,6 +1826,20 @@ mod tests {
         assert!(names.contains(&"password"));
         assert!(names.contains(&"vulnerability"));
         assert!(names.contains(&"attack"));
+    }
+
+    #[test]
+    fn knows_basic_a1_a2_english() {
+        assert!(ENGLISH_A1_A2.len() >= 150);
+        for word in ["house", "because", "yesterday", "friend", "learn", "computer"] {
+            assert!(
+                ENGLISH_A1_A2.iter().any(|(en, _)| en == &word),
+                "нет слова {word}"
+            );
+        }
+        let terms = find_english_terms("my friend lives in a big house", &[]);
+        assert!(terms.iter().any(|(en, _)| en == "friend"));
+        assert!(terms.iter().any(|(en, _)| en == "house"));
     }
 
     #[test]
