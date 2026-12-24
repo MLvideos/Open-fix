@@ -1,11 +1,11 @@
-//! Мозги маленького ИИ Open Fix.
+//! The brain of the little Open Fix AI.
 //!
-//! Здесь живут все его знания: уроки C++, Rust, сайтов, Python, Go и
-//! безопасности, английский от A1 до B2 и грамматика. Файл специально
-//! большой и отдельный: когда мы учим ИИ новому, дописываем сюда и
-//! заливаем на GitHub — и он становится умнее сразу у всех, кто скачал
-//! Open Fix. Личная тетрадка каждого хозяина лежит отдельно:
-//! ~/.open-fix-brain.txt
+//! All of its knowledge lives here: lessons in C++, Rust, websites,
+//! Python, Go and security, plus English from A1 to B2 and grammar.
+//! This file is big and separate on purpose: when we teach the AI
+//! something new, we add it here and push to GitHub, so it gets
+//! smarter for everyone who downloaded Open Fix at once.
+//! Each owner's personal notebook is separate: ~/.open-fix-brain.txt
 
 pub const CPP_LESSONS: &[&str] = &[
     "strcpy не проверяет длину — переполнение буфера. Бери std::string.",
@@ -68,7 +68,7 @@ pub const ENGLISH_WORDS: &[(&str, &str)] = &[
     ("trust", "доверие"),
 ];
 
-/// Базовый английский уровня A1–A2: самые частые слова.
+/// Basic A1-A2 English: the most common words.
 pub const ENGLISH_A1_A2: &[(&str, &str)] = &[
     ("i", "я"),
     ("you", "ты / вы"),
@@ -272,7 +272,7 @@ pub const ENGLISH_A1_A2: &[(&str, &str)] = &[
     ("green", "зелёный"),
 ];
 
-/// Мини-уроки грамматики A1–A2.
+/// Mini grammar lessons, A1-A2.
 pub const ENGLISH_LESSONS: &[&str] = &[
     "I am / you are / he is — глагол be меняется по лицам.",
     "Present Simple: I play, but he plays (у he/she/it добавляется -s).",
@@ -284,7 +284,7 @@ pub const ENGLISH_LESSONS: &[&str] = &[
     "Порядок слов: кто + что делает + что. I read a book.",
 ];
 
-/// Английский уровня B1: слова посложнее.
+/// B1 English: slightly harder words.
 pub const ENGLISH_B1: &[(&str, &str)] = &[
     ("actually", "на самом деле"),
     ("probably", "вероятно"),
@@ -393,7 +393,7 @@ pub const PYTHON_GO_LESSONS: &[&str] = &[
     "Везде: чужие данные проверяй, свои секреты прячь в окружение.",
 ];
 
-/// Английский B2: слова для чтения документации и статей.
+/// B2 English: words for reading docs and articles.
 pub const ENGLISH_B2: &[(&str, &str)] = &[
     ("approach", "подход"), ("achieve", "достигать"), ("significant", "значительный"),
     ("essential", "существенный"), ("efficient", "эффективный"), ("reliable", "надёжный"),
@@ -417,7 +417,7 @@ pub const ENGLISH_B2: &[(&str, &str)] = &[
     ("rare", "редкий"), ("hidden", "скрытый"), ("public", "публичный"), ("private", "частный"),
 ];
 
-/// Дополнительные уроки безопасности: мышление белого хакера.
+/// Extra security lessons: white-hat thinking.
 pub const HACKER_LESSONS: &[&str] = &[
     "Белый хакер сначала спрашивает разрешение, потом тестирует.",
     "Одна дыра редко одна: ищи цепочку, как атакующий.",
@@ -429,7 +429,7 @@ pub const HACKER_LESSONS: &[&str] = &[
     "Секрет в истории Git остаётся секретом навсегда — отзови его.",
 ];
 
-/// Уроки про код в целом.
+/// General lessons about writing code.
 pub const CODE_LESSONS: &[&str] = &[
     "Хорошее имя переменной лучше комментария.",
     "Маленькие функции легче проверять и чинить.",

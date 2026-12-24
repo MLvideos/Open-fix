@@ -1,10 +1,17 @@
-//! Open Fix scanner: базовая проверка C++ и Rust проектов
-//! на типовые проблемы безопасности.
+//! Open Fix — a small security scanner written in Rust.
 //!
-//! Использование:
-//!     cargo run -- /путь/к/проекту
+//! It checks C++, Rust, Python, Go and website projects for common
+//! security mistakes: hardcoded secrets, SQL injection, XSS, weak
+//! crypto, missing security headers and so on.
 //!
-//! Сканер только читает файлы и печатает отчёт. Ничего не меняет.
+//! Usage:
+//!     cargo run -- /path/to/project
+//!     cargo run -- --gui https://your-site.example
+//!     cargo run -- --brain
+//!
+//! The scanner only reads files and prints a report. It never edits
+//! the project it scans. No external crates on purpose: the whole
+//! thing builds offline with a plain `cargo build`.
 
 use std::env;
 use std::fs;
@@ -14,7 +21,7 @@ use std::process::ExitCode;
 mod brain;
 use brain::*;
 
-/// Язык интерфейса: русский по умолчанию, английский через --lang en.
+/// UI language: Russian by default, English with `--lang en`.
 fn lang_en() -> bool {
     env::var("OPEN_FIX_LANG").map(|v| v == "en").unwrap_or(false)
 }
@@ -25,9 +32,9 @@ fn tr<'a>(ru: &'a str, en: &'a str) -> &'a str {
 
 struct Rule {
     level: &'static str,
-    /// Расширения файлов, к которым применяется правило. Пустой список — ко всем.
+    /// File extensions this rule applies to. Empty means: all files.
     extensions: &'static [&'static str],
-    /// Подстроки-маркеры: правило срабатывает, если найдена любая из них.
+    /// Marker substrings: the rule fires if any of them is found.
     markers: &'static [&'static str],
     description: &'static str,
     advice: &'static str,
@@ -40,8 +47,12 @@ const WEB: &[&str] = &["html", "htm", "js", "ts", "jsx", "tsx", "php"];
 const PYTHON: &[&str] = &["py"];
 const GO: &[&str] = &["go"];
 
+// The rule table. Adding a check = adding one entry here, nothing else.
+// Markers are matched case-insensitively, line by line. It is simple on
+// purpose: a real parser would be smarter, but also much bigger.
+// TODO: translate finding descriptions/advice to English too.
 const RULES: &[Rule] = &[
-    // --- Общие правила ---
+    // --- General rules (any language) ---
     Rule {
         level: "HIGH",
         extensions: ALL,
@@ -121,7 +132,7 @@ const RULES: &[Rule] = &[
         description: "Запуск оболочки — риск внедрения команд",
         advice: "Запускай программу напрямую и передавай аргументы через .arg().",
     },
-    // --- Новые правила ---
+    // --- More general checks ---
     Rule {
         level: "HIGH",
         extensions: ALL,
@@ -192,7 +203,7 @@ const RULES: &[Rule] = &[
         description: "Зависимость с любой версией (*): завтра может приехать что угодно",
         advice: "Укажи конкретную версию зависимости и обновляй её осознанно.",
     },
-    // --- Секреты, админки и ключи ---
+    // --- Secrets, admin passwords and keys ---
     Rule {
         level: "HIGH",
         extensions: ALL,
@@ -221,7 +232,7 @@ const RULES: &[Rule] = &[
         description: "Секретный ключ записан прямо в коде или конфиге",
         advice: "Перенеси ключ в переменную окружения или секретное хранилище.",
     },
-    // --- SQL-инъекции ---
+    // --- SQL injection ---
     Rule {
         level: "HIGH",
         extensions: RUST,
@@ -243,7 +254,7 @@ const RULES: &[Rule] = &[
         description: "SQL-запрос собирается склейкой строк — риск SQL-инъекции",
         advice: "Используй prepared statements с параметрами вместо сборки запроса вручную.",
     },
-    // --- Сеть и шифрование ---
+    // --- Network and crypto ---
     Rule {
         level: "HIGH",
         extensions: ALL,
@@ -272,7 +283,7 @@ const RULES: &[Rule] = &[
         description: "Путь с ../ в коде: проверь, нельзя ли выйти за пределы папки",
         advice: "Если путь зависит от пользователя, нормализуй его и проверяй, что он внутри разрешённой папки.",
     },
-    // --- Опасные места по языкам ---
+    // --- Language-specific danger spots ---
     Rule {
         level: "MEDIUM",
         extensions: CPP,
@@ -294,7 +305,7 @@ const RULES: &[Rule] = &[
         description: "Пометка о незакрытой проблеме безопасности",
         advice: "Заведи задачу и закрой её до релиза, такие пометки любят забывать.",
     },
-    // --- Сайты: HTML и JavaScript ---
+    // --- Websites: HTML and JavaScript ---
     Rule {
         level: "HIGH",
         extensions: WEB,
@@ -416,7 +427,7 @@ const RULES: &[Rule] = &[
         description: "Предсказуемый rand, слабый хеш или SQL через Sprintf",
         advice: "Для секретов — crypto/rand, для SQL — параметры запроса (?).",
     },
-    // --- Ещё секреты ---
+    // --- More secret patterns ---
     Rule {
         level: "HIGH",
         extensions: ALL,
@@ -438,7 +449,7 @@ struct Finding {
     line: usize,
     description: &'static str,
     advice: &'static str,
-    /// Контекст, который понял маленький ИИ: тесты, комментарий, функция и т.п.
+    /// Context the little AI understood: tests, comment, function name...
     context: String,
 }
 
@@ -458,7 +469,7 @@ fn scan_file(path: &Path, root: &Path, findings: &mut Vec<Finding>) {
 }
 
 
-/// Контекст кода: маленький ИИ смотрит не только на строку, но и вокруг неё.
+/// Code context: the little AI looks around the line, not only at it.
 fn is_comment_line(trimmed: &str) -> bool {
     trimmed.starts_with("//")
         || trimmed.starts_with('#')
@@ -490,7 +501,7 @@ fn downgrade(level: &'static str) -> &'static str {
     }
 }
 
-/// Имя функции, внутри которой мы сейчас находимся (приблизительно).
+/// Name of the function we are currently inside (best effort).
 fn function_name(line: &str) -> Option<String> {
     let trimmed = line.trim();
     for keyword in ["fn ", "function ", "def "] {
@@ -507,7 +518,7 @@ fn function_name(line: &str) -> Option<String> {
     None
 }
 
-/// Проверка текста одного файла. Отдельная функция, чтобы её можно было тестировать.
+/// Scan one file's text. Separate function so tests can call it directly.
 fn scan_content(content: &str, ext: &str, rel_path: &Path) -> Vec<Finding> {
     let mut findings = Vec::new();
     let path_text = rel_path.to_string_lossy().to_lowercase();
@@ -517,7 +528,9 @@ fn scan_content(content: &str, ext: &str, rel_path: &Path) -> Vec<Finding> {
     for (index, line) in content.lines().enumerate() {
         let lowered = line.to_lowercase();
         let trimmed = line.trim();
-        if lowered.contains("#[cfg(test)]") || lowered.contains("mod tests") {
+        if lowered.contains("// Tests live next to the code, like most small Rust projects do it.
+// Run them with `cargo test` before pushing, please. :)
+#[cfg(test)]") || lowered.contains("mod tests") {
             in_test_module = true;
         }
         if let Some(name) = function_name(line) {
@@ -537,9 +550,9 @@ fn scan_content(content: &str, ext: &str, rel_path: &Path) -> Vec<Finding> {
             if !hit {
                 continue;
             }
-            // Контекст решает: заглушка — не секрет, а опасная функция
-            // в комментарии никому не вредит. Настоящий секрет в
-            // комментарии всё равно секрет, его оставляем.
+            // Context matters: a placeholder is not a secret, and a
+            // dangerous function inside a comment hurts nobody. But a
+            // real secret in a comment is still a secret, keep it.
             if placeholder && is_secret_rule(rule.description) {
                 continue;
             }
@@ -566,7 +579,7 @@ fn scan_content(content: &str, ext: &str, rel_path: &Path) -> Vec<Finding> {
             });
         }
     }
-    // Для HTML-страниц проверяем отсутствие CSP: это не маркер, а наоборот.
+    // For HTML pages we check for a *missing* CSP, so no marker here.
     if (ext == "html" || ext == "htm")
         && !content.to_lowercase().contains("content-security-policy")
     {
@@ -605,7 +618,7 @@ fn scan_dir(dir: &Path, root: &Path, findings: &mut Vec<Finding>) {
     }
 }
 
-/// Экранирование строки для JSON без внешних библиотек.
+/// Minimal JSON string escaping, no external crates needed.
 fn json_escape(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
     for ch in text.chars() {
@@ -625,8 +638,8 @@ fn json_escape(text: &str) -> String {
 }
 
 
-/// Оценка безопасности буквой A–F и баллами 0–100.
-/// HIGH отнимает 25, MEDIUM — 10, LOW — 3.
+/// Security grade A-F with a 0-100 score.
+/// HIGH costs 25 points, MEDIUM 10, LOW 3.
 fn grade(findings: &[Finding]) -> (char, u32) {
     let mut score: i32 = 100;
     for finding in findings {
@@ -701,7 +714,7 @@ fn print_json(findings: &[Finding]) {
     println!("}}");
 }
 
-/// Обрезать или дополнить строку до заданной ширины (в символах).
+/// Cut or pad a string to an exact width, counted in characters.
 fn fit(text: &str, width: usize) -> String {
     let chars: Vec<char> = text.chars().collect();
     if chars.len() > width {
@@ -716,7 +729,7 @@ fn fit(text: &str, width: usize) -> String {
 }
 
 
-/// Короткая анимация шума при запуске (только в настоящем терминале).
+/// Short noise animation on startup (real terminals only).
 fn animate_intro() {
     use std::io::{IsTerminal, Write};
     if !std::io::stdout().is_terminal() {
@@ -734,7 +747,7 @@ fn page_count(total: usize, per_page: usize) -> usize {
     if total == 0 { 1 } else { total.div_ceil(per_page) }
 }
 
-/// Терминальная версия: чёрно-белая тема, скруглённые рамки, немного «шума».
+/// Terminal version: black-and-white theme, rounded frames, some noise.
 fn print_tui(findings: &[Finding], root: &Path) {
     const WIDTH: usize = 70;
     const PER_PAGE: usize = 4;
@@ -804,8 +817,8 @@ fn print_tui(findings: &[Finding], root: &Path) {
     }
 }
 
-/// Достать читаемые строки из бинарного файла (.exe, .dll, .so).
-/// Это не настоящий декомпилятор, а анализ строк, как команда `strings`.
+/// Pull readable strings out of a binary file (.exe, .dll, .so).
+/// Not a real decompiler — string analysis, like the `strings` command.
 fn extract_strings(bytes: &[u8]) -> Vec<String> {
     let mut strings = Vec::new();
     let mut current = String::new();
@@ -833,7 +846,7 @@ fn is_binary_file(path: &Path) -> bool {
     )
 }
 
-/// Просканировать папку проекта или один файл (включая .exe).
+/// Scan a project folder or a single file (including .exe).
 fn sort_findings(findings: &mut Vec<Finding>) {
     fn rank(level: &str) -> u8 {
         match level {
@@ -862,8 +875,8 @@ fn scan_path(root: &Path) -> Vec<Finding> {
                 .file_name()
                 .map(PathBuf::from)
                 .unwrap_or_else(|| root.to_path_buf());
-            // Строки из бинарника проверяем правилами C++ и общими:
-            // там видны имена опасных функций, адреса, ключи и команды.
+            // Binary strings get the C++ and general rules: that is where
+            // dangerous function names, URLs, keys and commands show up.
             findings.extend(scan_content(&joined, "cpp", &name));
         }
     } else {
@@ -875,7 +888,7 @@ fn scan_path(root: &Path) -> Vec<Finding> {
 }
 
 
-/// Перенос длинного текста по словам, чтобы советы не обрезались.
+/// Word-wrap long text so advice does not get cut off in panels.
 fn wrap_text(text: &str, width: usize) -> Vec<String> {
     if text.chars().count() <= width {
         return vec![text.to_string()];
@@ -918,7 +931,7 @@ fn print_panel(title: &str, lines: &[String]) {
     print!("\x1b[0m");
 }
 
-/// Интерактивная терминальная оболочка: список находок, детали и советы.
+/// Interactive terminal shell: findings list, details and fix advice.
 fn run_gui(findings: &[Finding], root: &Path) {
     const PER_PAGE: usize = 8;
     animate_intro();
@@ -1007,10 +1020,10 @@ fn run_gui(findings: &[Finding], root: &Path) {
 
 
 // ---------------------------------------------------------------------------
-// Маленький локальный «ИИ»: не нейросеть, а ученик с тетрадкой.
-// В голове у него уроки C++ и английские слова, а после каждого скана он
-// запоминает, какие проблемы встречаются чаще, и учится на твоём коде.
-// Тетрадка лежит дома: ~/.open-fix-brain.txt
+// The little local "AI": not a neural network, a student with a notebook.
+// Its head holds lessons and English words (see brain.rs). After every
+// scan it remembers which problems show up most often and learns from
+// your code. The notebook lives at ~/.open-fix-brain.txt
 // ---------------------------------------------------------------------------
 
 
@@ -1025,11 +1038,11 @@ fn run_gui(findings: &[Finding], root: &Path) {
 
 #[derive(Default)]
 struct Brain {
-    /// Сколько раз встречалась каждая проблема.
+    /// How many times each problem has been seen.
     seen: Vec<(String, u32)>,
-    /// Английские слова, которым его научил пользователь.
+    /// English words the user taught it personally.
     words: Vec<(String, String)>,
-    /// Лучший результат квиза по английскому.
+    /// Best English quiz score so far.
     quiz_best: u32,
 }
 
@@ -1084,7 +1097,7 @@ fn brain_save(brain: &Brain) {
     let _ = fs::write(brain_path(), brain_serialize(brain));
 }
 
-/// Учится на результатах скана: считает, что встречается чаще всего.
+/// Learn from a scan: count what appears most often.
 fn brain_learn(findings: &[Finding]) -> Brain {
     let mut brain = brain_load();
     for finding in findings {
@@ -1114,8 +1127,8 @@ fn brain_tip(brain: &Brain) -> Option<String> {
 }
 
 
-/// Понимание английского: узнаёт знакомые слова в коде и комментариях,
-/// даже во множественном числе (passwords, vulnerabilities).
+/// English understanding: recognises known words in code and comments,
+/// even in plural forms (passwords, vulnerabilities).
 fn stem(word: &str) -> String {
     let word = word.to_lowercase();
     if let Some(base) = word.strip_suffix("ies") {
@@ -1166,7 +1179,7 @@ fn translate_word(word: &str) -> Option<String> {
         .map(|(english, translation)| format!("{english} — {translation}"))
 }
 
-/// Собрать немного текста проекта, чтобы ИИ понял английский в коде.
+/// Collect a bit of project text so the AI can spot English in code.
 fn collect_text(root: &Path, budget: &mut usize) -> String {
     let mut out = String::new();
     if *budget == 0 {
@@ -1201,8 +1214,8 @@ fn collect_text(root: &Path, budget: &mut usize) -> String {
 }
 
 
-/// Мини-квиз по английскому: 5 слов, 3 варианта ответа.
-/// Учится и человек, и маленький ИИ: лучший счёт он запоминает.
+/// English mini-quiz: 5 words, 3 choices each.
+/// Both the human and the little AI learn; it remembers the best score.
 fn quiz_pick(seed: u64, count: usize) -> Vec<usize> {
     let total = ENGLISH_A1_A2.len() + ENGLISH_B1.len() + ENGLISH_B2.len() + ENGLISH_WORDS.len();
     let mut picked = Vec::new();
@@ -1375,9 +1388,9 @@ fn brain_teach(pair: &str) -> bool {
 
 
 // ---------------------------------------------------------------------------
-// Проверка сайта по ссылке: один обычный GET-запрос, как браузер.
-// Смотрим защитные заголовки и сканируем HTML теми же правилами.
-// Проверяй свои сайты или те, где у тебя есть разрешение.
+// Website check by URL: one normal GET request, like a browser.
+// We look at security headers and scan the HTML with the same rules.
+// Only scan your own sites, or ones you have permission to test.
 // ---------------------------------------------------------------------------
 
 fn header_finding(level: &'static str, path: &Path, description: &'static str, advice: &'static str) -> Finding {
@@ -1463,7 +1476,7 @@ fn scan_url(url: &str) -> Result<Vec<Finding>, String> {
             "Сайт работает по http без шифрования",
             "Включи https: иначе пароли и данные видны по пути."));
     }
-    // CSP уже проверили по заголовкам, не дублируем находку из HTML.
+    // CSP was already checked via headers, do not duplicate it from HTML.
     findings.extend(
         scan_content(&body, "html", &path)
             .into_iter()
@@ -1475,10 +1488,11 @@ fn scan_url(url: &str) -> Result<Vec<Finding>, String> {
 
 
 // ---------------------------------------------------------------------------
-// Настоящий UI, а не только терминал: чёрно-белая страница со скруглёнными
-// панелями, как на рисунке Ивана. Свои работы можно выставлять, чужие —
-// смотреть в галерее. Пока всё локально: работы лежат в ~/.open-fix-works.txt,
-// а чужие работы в галерее — примеры, пока нет общего сервера.
+// The real UI, not just a terminal: a wide PC dashboard with a sidebar,
+// based on Ivan's sketch. You can publish your own works and browse
+// other people's in the gallery. Everything is local for now: works live
+// in ~/.open-fix-works.txt and community entries are samples until
+// there is a shared server.
 // ---------------------------------------------------------------------------
 
 #[derive(Clone)]
@@ -1536,7 +1550,7 @@ fn works_save(works: &[Work]) {
     let _ = fs::write(works_path(), out);
 }
 
-/// Примеры чужих работ, пока нет общего сервера сообщества.
+/// Sample community works until there is a shared server.
 fn sample_works() -> Vec<Work> {
     vec![
         Work { title: "SafeChat".into(), author: "mira_dev".into(), grade: 'A', score: 94, note: "Rust chat app, secrets in env, CSP in place.".into(), own: false },
@@ -1564,8 +1578,8 @@ fn work_card(work: &Work) -> String {
     )
 }
 
-/// Страница-отчёт в стиле рисунка: чёрный фон, белые скруглённые панели,
-/// шапка с логотипом, карточки справа.
+/// Render the HTML report page: sidebar navigation, two big cards,
+/// works gallery, banks tab and black/white/color themes.
 fn render_html(findings: &[Finding], root: &Path, works: &[Work]) -> String {
     let (letter, score) = grade(findings);
     let filled = (score / 5) as usize;
@@ -1773,9 +1787,12 @@ fn print_works() {
     );
 }
 
+// Entry point. Flags are parsed by hand — pulling in a CLI crate for
+// this many switches felt like overkill. If it grows past ~15 flags,
+// switch to a proper parser.
 fn main() -> ExitCode {
     let raw_args: Vec<String> = env::args().skip(1).collect();
-    // --lang en / --lang ru / --en : язык интерфейса
+    // --lang en / --lang ru / --en : interface language
     let mut args: Vec<String> = Vec::new();
     let mut iter = raw_args.iter();
     while let Some(arg) = iter.next() {
@@ -2012,7 +2029,7 @@ mod tests {
 
     #[test]
     fn cpp_rules_do_not_fire_on_rust_files() {
-        // strcpy в .rs — не C++ правило, срабатывать не должно.
+        // strcpy in a .rs file is not a C++ rule, must not fire.
         assert!(scan("let s = \"strcpy(\";", "rs").is_empty());
     }
 
@@ -2118,11 +2135,11 @@ mod tests {
 
     #[test]
     fn context_skips_comments_and_placeholders_but_keeps_real_secrets() {
-        // Опасная функция в комментарии не вредит.
+        // A dangerous function in a comment hurts nobody.
         assert!(scan("// strcpy(buf, input);", "cpp").is_empty());
-        // Заглушка — не настоящий секрет.
+        // A placeholder is not a real secret.
         assert!(scan("let token = \"your_token_here\";", "rs").is_empty());
-        // А настоящий секрет даже в комментарии остаётся находкой.
+        // But a real secret stays a finding even in a comment.
         let findings = scan("// password = hunter2real", "rs");
         assert!(!findings.is_empty());
         assert!(findings[0].context.contains("комментарии"));
@@ -2178,7 +2195,7 @@ mod tests {
         assert!(!scan("data = pickle.loads(raw)", "py").is_empty());
         assert!(!scan("subprocess.run(cmd, shell=True)", "py").is_empty());
         assert!(!scan("exec.Command(\"sh\", \"-c\", cmd)", "go").is_empty());
-        // Python-правила не срабатывают на Rust
+        // Python rules must not fire on Rust code
         assert!(scan("let x = pickle.loads;", "rs").is_empty());
     }
 
