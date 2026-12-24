@@ -1,7 +1,7 @@
 [package]
 name = "open-fix"
 version = "0.1.0"
-edition = "2021"
-description = "Open Fix: automatic security checks for C++ and Rust projects, with community help"
+edition = "2026"
+description = "Open Fix: automatic security checks for C++, Rust, Python and html, with community help and small AI"
 
 [dependencies]
