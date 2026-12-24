@@ -1959,34 +1959,39 @@ fn render_html(findings: &[Finding], root: &Path, works: &[Work]) -> String {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Open Fix — отчёт</title>
 <style>
-*{{box-sizing:border-box}} body{{margin:0;background:#000;color:#fff;font-family:system-ui,sans-serif;padding:18px}}
-.shell{{border:4px solid #fff;border-radius:38px;overflow:hidden;max-width:980px;margin:0 auto}}
-header{{display:flex;align-items:center;gap:14px;border-bottom:4px solid #fff;padding:16px 22px}}
-.logo{{font-size:34px}} header h1{{margin:0;letter-spacing:3px}} .noise{{margin-left:auto;opacity:.8}}
-main{{display:grid;grid-template-columns:1fr 1.4fr;gap:18px;padding:22px}}
-@media(max-width:700px){{main{{grid-template-columns:1fr}}}}
-.card{{border:3px solid #fff;border-radius:28px;padding:18px;margin-bottom:16px;background:#000}}
-.grade{{font-size:64px;font-weight:800;line-height:1}} .bar{{font-family:monospace;letter-spacing:2px}}
+*{{box-sizing:border-box}} body{{margin:0;background:#000;color:#fff;font-family:system-ui,sans-serif;padding:22px}}
+.shell{{border:5px solid #fff;border-radius:42px;overflow:hidden;max-width:1240px;margin:0 auto;min-height:calc(100vh - 44px)}}
+header{{display:flex;align-items:center;gap:16px;border-bottom:5px solid #fff;padding:18px 28px}}
+.logo{{font-size:38px}} header h1{{margin:0;letter-spacing:4px;font-size:30px}} .noise{{margin-left:auto;opacity:.85;font-size:20px}}
+main{{display:grid;grid-template-columns:1fr 1fr;gap:26px;padding:28px;align-items:start}}
+@media(max-width:820px){{main{{grid-template-columns:1fr}}}}
+.panel{{border:4px solid #fff;border-radius:34px;padding:24px;min-height:520px}}
+.panel h2{{margin:0 0 18px;letter-spacing:2px}}
+.card{{border:3px solid #fff;border-radius:26px;padding:16px 18px;margin-bottom:14px}}
+.grade{{font-size:84px;font-weight:800;line-height:1}} .bar{{font-family:monospace;letter-spacing:2px}}
 .level{{opacity:.75;font-family:monospace}} .advice{{opacity:.9}} .context{{opacity:.7}}
 .tag{{border:2px solid #fff;border-radius:999px;padding:2px 10px;font-size:13px}}
-h2{{letter-spacing:2px}} .author{{opacity:.7}}
+.author{{opacity:.7}} h3{{margin:6px 0}}
 </style></head><body>
 <div class="shell">
 <header><div class="logo">✿</div><h1>OPEN FIX</h1><div class="noise">░▒▓▒░</div></header>
 <main>
-<section>
-<article class="card"><div class="grade">{letter}</div>
+<section class="panel">
+<h2>Проверка</h2>
+<div class="grade">{letter}</div>
 <p class="bar">[{bar}] {score}/100</p>
-<p>{}</p><p>HIGH: {} · MEDIUM: {} · LOW: {}</p>
-<p>Найдено проблем: {}</p></article>
+<p>{}</p>
+<p>HIGH: {} · MEDIUM: {} · LOW: {} · всего проблем: {}</p>
+{cards}
+</section>
+<section class="panel">
+<h2>Работы</h2>
+<p>Свои и чужие работы сообщества.</p>
+{gallery}
 <article class="card"><h3>🧠 Маленький ИИ</h3>
 <p>Знает уроки C++, Rust, сайтов и английский A1–B1. Учится на каждом скане.</p></article>
 </section>
-<section>{cards}</section>
 </main>
-<section style="padding:0 22px 22px"><h2>Работы сообщества и мои</h2>
-<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px">{gallery}</div>
-</section>
 </div></body></html>"#,
         html_escape(&root.to_string_lossy()),
         findings.iter().filter(|f| f.level == "HIGH").count(),
@@ -2462,7 +2467,7 @@ mod tests {
         let html = render_html(&[], Path::new("project"), &works);
         assert!(html.contains("OPEN FIX"));
         assert!(html.contains("MyGame"));
-        assert!(html.contains("border-radius:38px"));
+        assert!(html.contains("border-radius:42px"));
         assert_eq!(html_escape("<b>&"), "&lt;b&gt;&amp;");
     }
 
