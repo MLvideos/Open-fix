@@ -60,9 +60,16 @@ new and push the update to GitHub, it gets smarter for everyone at once.
 Each copy then keeps learning from its owner's code: it remembers frequent
 problems and draws its own conclusions.
 
+It understands code context: a dangerous function in a comment and a
+`your_token_here` placeholder are not findings, a real secret in a comment
+is, and severity is lower inside tests. It also understands English in
+code, recognising known words even in plural forms (passwords,
+vulnerabilities).
+
 ```bash
 cargo run -- --brain                    # what it knows and has learned
 cargo run -- --teach "exploit=эксплойт"  # teach it an English word
+cargo run -- --word vulnerability     # ask for a translation
 ```
 
 ## Documentation

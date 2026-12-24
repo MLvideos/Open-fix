@@ -367,6 +367,8 @@ struct Finding {
     line: usize,
     description: &'static str,
     advice: &'static str,
+    /// Контекст, который понял маленький ИИ: тесты, комментарий, функция и т.п.
+    context: String,
 }
 
 fn extension_of(path: &Path) -> String {
@@ -384,11 +386,75 @@ fn scan_file(path: &Path, root: &Path, findings: &mut Vec<Finding>) {
     findings.extend(scan_content(&content, &ext, &rel_path));
 }
 
+
+/// Контекст кода: маленький ИИ смотрит не только на строку, но и вокруг неё.
+fn is_comment_line(trimmed: &str) -> bool {
+    trimmed.starts_with("//")
+        || trimmed.starts_with('#')
+        || trimmed.starts_with("/*")
+        || trimmed.starts_with('*')
+        || trimmed.starts_with("<!--")
+}
+
+fn is_placeholder(lowered: &str) -> bool {
+    [
+        "example", "your_", "your-", "placeholder", "xxxx", "change_me",
+        "insert_", "<token>", "<password>", "dummy", "sample",
+    ]
+    .iter()
+    .any(|marker| lowered.contains(marker))
+}
+
+fn is_secret_rule(description: &str) -> bool {
+    ["секрет", "парол", "токен", "ключ", "secret"]
+        .iter()
+        .any(|word| description.to_lowercase().contains(word))
+}
+
+fn downgrade(level: &'static str) -> &'static str {
+    match level {
+        "HIGH" => "MEDIUM",
+        "MEDIUM" => "LOW",
+        _ => "LOW",
+    }
+}
+
+/// Имя функции, внутри которой мы сейчас находимся (приблизительно).
+fn function_name(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    for keyword in ["fn ", "function ", "def "] {
+        if let Some(rest) = trimmed.strip_prefix(keyword) {
+            let name: String = rest
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            if !name.is_empty() {
+                return Some(name);
+            }
+        }
+    }
+    None
+}
+
 /// Проверка текста одного файла. Отдельная функция, чтобы её можно было тестировать.
 fn scan_content(content: &str, ext: &str, rel_path: &Path) -> Vec<Finding> {
     let mut findings = Vec::new();
+    let path_text = rel_path.to_string_lossy().to_lowercase();
+    let in_test_file = path_text.contains("test") || path_text.contains("spec");
+    let mut in_test_module = false;
+    let mut current_function: Option<String> = None;
     for (index, line) in content.lines().enumerate() {
         let lowered = line.to_lowercase();
+        let trimmed = line.trim();
+        if lowered.contains("#[cfg(test)]") || lowered.contains("mod tests") {
+            in_test_module = true;
+        }
+        if let Some(name) = function_name(line) {
+            current_function = Some(name);
+        }
+        let comment = is_comment_line(trimmed);
+        let placeholder = is_placeholder(&lowered);
+        let in_tests = in_test_file || in_test_module;
         for rule in RULES {
             if !rule.extensions.is_empty() && !rule.extensions.contains(&ext) {
                 continue;
@@ -397,15 +463,36 @@ fn scan_content(content: &str, ext: &str, rel_path: &Path) -> Vec<Finding> {
                 .markers
                 .iter()
                 .any(|marker| lowered.contains(&marker.to_lowercase()));
-            if hit {
-                findings.push(Finding {
-                    level: rule.level,
-                    path: rel_path.to_path_buf(),
-                    line: index + 1,
-                    description: rule.description,
-                    advice: rule.advice,
-                });
+            if !hit {
+                continue;
             }
+            // Контекст решает: заглушка — не секрет, а опасная функция
+            // в комментарии никому не вредит. Настоящий секрет в
+            // комментарии всё равно секрет, его оставляем.
+            if placeholder && is_secret_rule(rule.description) {
+                continue;
+            }
+            if comment && !is_secret_rule(rule.description) {
+                continue;
+            }
+            let mut context_parts: Vec<String> = Vec::new();
+            if comment {
+                context_parts.push(tr("в комментарии, но секрет настоящий", "in a comment, but the secret is real").to_string());
+            }
+            if in_tests {
+                context_parts.push(tr("в тестах, поэтому уровень ниже", "in tests, so severity is lower").to_string());
+            }
+            if let Some(name) = &current_function {
+                context_parts.push(format!("{} {name}()", tr("в функции", "in function")));
+            }
+            findings.push(Finding {
+                level: if in_tests { downgrade(rule.level) } else { rule.level },
+                path: rel_path.to_path_buf(),
+                line: index + 1,
+                description: rule.description,
+                advice: rule.advice,
+                context: context_parts.join(", "),
+            });
         }
     }
     // Для HTML-страниц проверяем отсутствие CSP: это не маркер, а наоборот.
@@ -418,6 +505,7 @@ fn scan_content(content: &str, ext: &str, rel_path: &Path) -> Vec<Finding> {
             line: 1,
             description: "На странице нет Content-Security-Policy (CSP)",
             advice: "Добавь заголовок или meta CSP: он запрещает чужие скрипты и сильно мешает XSS.",
+            context: String::new(),
         });
     }
     findings
@@ -522,7 +610,8 @@ fn print_json(findings: &[Finding]) {
             "      \"description\": \"{}\",",
             json_escape(finding.description)
         );
-        println!("      \"advice\": \"{}\"", json_escape(finding.advice));
+        println!("      \"advice\": \"{}\",", json_escape(finding.advice));
+        println!("      \"context\": \"{}\"", json_escape(&finding.context));
         println!("    }}{comma}");
     }
     println!("  ]");
@@ -760,7 +849,12 @@ fn run_gui(findings: &[Finding], root: &Path) {
                 let finding = &findings[number - 1];
                 let detail = vec![
                     format!("[{}] {}", finding.level, finding.description),
-                    format!("Где: {}:{}", finding.path.display(), finding.line),
+                    format!("{}: {}:{}", tr("Где", "Where"), finding.path.display(), finding.line),
+                    if finding.context.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{}: {}", tr("Контекст", "Context"), finding.context)
+                    },
                     String::new(),
                     "Что не так:".to_string(),
                     finding.description.to_string(),
@@ -932,6 +1026,90 @@ fn brain_tip(brain: &Brain) -> Option<String> {
     })
 }
 
+
+/// Понимание английского: узнаёт знакомые слова в коде и комментариях,
+/// даже во множественном числе (passwords, vulnerabilities).
+fn stem(word: &str) -> String {
+    let word = word.to_lowercase();
+    if let Some(base) = word.strip_suffix("ies") {
+        format!("{base}y")
+    } else if let Some(base) = word.strip_suffix("es") {
+        base.to_string()
+    } else if let Some(base) = word.strip_suffix('s') {
+        base.to_string()
+    } else {
+        word
+    }
+}
+
+fn find_english_terms(content: &str, learned: &[(String, String)]) -> Vec<(String, String)> {
+    let lowered = content.to_lowercase();
+    let words: Vec<String> = lowered
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|w| !w.is_empty())
+        .map(stem)
+        .collect();
+    let mut found: Vec<(String, String)> = Vec::new();
+    let glossary: Vec<(String, String)> = ENGLISH_WORDS
+        .iter()
+        .map(|(en, ru)| (en.to_string(), ru.to_string()))
+        .chain(learned.iter().cloned())
+        .collect();
+    for (english, translation) in glossary {
+        let known = if english.contains(' ') {
+            lowered.contains(&english)
+        } else {
+            words.iter().any(|w| w == &stem(&english))
+        };
+        if known && !found.iter().any(|(en, _)| en == &english) {
+            found.push((english, translation));
+        }
+    }
+    found
+}
+
+fn translate_word(word: &str) -> Option<String> {
+    let brain = brain_load();
+    find_english_terms(word, &brain.words)
+        .into_iter()
+        .next()
+        .map(|(english, translation)| format!("{english} — {translation}"))
+}
+
+/// Собрать немного текста проекта, чтобы ИИ понял английский в коде.
+fn collect_text(root: &Path, budget: &mut usize) -> String {
+    let mut out = String::new();
+    if *budget == 0 {
+        return out;
+    }
+    if root.is_file() {
+        if let Ok(text) = fs::read_to_string(root) {
+            let take = text.len().min(*budget);
+            out.push_str(&text[..text.floor_char_boundary(take)]);
+            *budget -= take;
+        }
+        return out;
+    }
+    if let Ok(entries) = fs::read_dir(root) {
+        let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        paths.sort();
+        for path in paths {
+            let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            if path.is_dir() && SKIP_DIRS.contains(&name.as_str()) {
+                continue;
+            }
+            if path.is_dir() || TEXT_EXTENSIONS.contains(&extension_of(&path).as_str()) {
+                out.push_str(&collect_text(&path, budget));
+                out.push('\n');
+            }
+            if *budget == 0 {
+                break;
+            }
+        }
+    }
+    out
+}
+
 fn print_brain() {
     let brain = brain_load();
     println!("{}", tr("🧠 Маленький локальный ИИ Open Fix", "🧠 The little local AI of Open Fix"));
@@ -1002,7 +1180,7 @@ fn brain_teach(pair: &str) -> bool {
 // ---------------------------------------------------------------------------
 
 fn header_finding(level: &'static str, path: &Path, description: &'static str, advice: &'static str) -> Finding {
-    Finding { level, path: path.to_path_buf(), line: 1, description, advice }
+    Finding { level, path: path.to_path_buf(), line: 1, description, advice, context: String::new() }
 }
 
 fn check_headers(headers: &str, is_https: bool, path: &Path) -> Vec<Finding> {
@@ -1125,6 +1303,24 @@ fn main() -> ExitCode {
         println!("Использование: open-fix --teach \"exploit=эксплойт\"");
         return ExitCode::from(2);
     }
+    if args.iter().any(|arg| arg == "--word") {
+        let words: Vec<&String> = args.iter().filter(|arg| *arg != "--word").collect();
+        if words.len() == 1 {
+            match translate_word(words[0]) {
+                Some(answer) => println!("🧠 {answer}"),
+                None => println!(
+                    "{}",
+                    tr(
+                        "🧠 Этого слова я ещё не знаю. Научи меня: open-fix --teach \"word=перевод\"",
+                        "🧠 I don't know this word yet. Teach me: open-fix --teach \"word=translation\""
+                    )
+                ),
+            }
+            return ExitCode::SUCCESS;
+        }
+        println!("Использование: open-fix --word vulnerability");
+        return ExitCode::from(2);
+    }
     let paths: Vec<&String> = args
         .iter()
         .filter(|arg| *arg != "--json" && *arg != "--tui" && *arg != "--gui")
@@ -1191,10 +1387,27 @@ fn main() -> ExitCode {
             finding.line,
             finding.description
         );
+        if !finding.context.is_empty() {
+            println!("       {}: {}", tr("Контекст", "Context"), finding.context);
+        }
         println!("       {}: {}", tr("Совет", "Advice"), finding.advice);
     }
     if let Some(tip) = brain_tip(&brain) {
         println!("\n{tip}");
+    }
+    let mut budget = 200_000usize;
+    let terms = find_english_terms(&collect_text(&root, &mut budget), &brain.words);
+    if !terms.is_empty() {
+        let list: Vec<String> = terms
+            .iter()
+            .take(8)
+            .map(|(en, ru)| format!("{en} ({ru})"))
+            .collect();
+        println!(
+            "🧠 {}: {}",
+            tr("Понял английский в коде", "Understood English in the code"),
+            list.join(", ")
+        );
     }
     ExitCode::from(1)
 }
@@ -1204,7 +1417,7 @@ mod tests {
     use super::*;
 
     fn scan(code: &str, ext: &str) -> Vec<Finding> {
-        scan_content(code, ext, Path::new("test"))
+        scan_content(code, ext, Path::new("sample"))
     }
 
     #[test]
@@ -1331,6 +1544,7 @@ mod tests {
             line: 1,
             description: "d",
             advice: "a",
+            context: String::new(),
         };
         assert_eq!(grade(&[finding("MEDIUM")]).0, 'A'); // 90
         assert_eq!(grade(&[finding("HIGH"), finding("HIGH")]).0, 'D'); // 50
@@ -1351,6 +1565,39 @@ mod tests {
         assert_eq!(tr("Оценка", "Grade"), "Grade");
         env::set_var("OPEN_FIX_LANG", "ru");
         assert_eq!(tr("Оценка", "Grade"), "Оценка");
+    }
+
+    #[test]
+    fn context_skips_comments_and_placeholders_but_keeps_real_secrets() {
+        // Опасная функция в комментарии не вредит.
+        assert!(scan("// strcpy(buf, input);", "cpp").is_empty());
+        // Заглушка — не настоящий секрет.
+        assert!(scan("let token = \"your_token_here\";", "rs").is_empty());
+        // А настоящий секрет даже в комментарии остаётся находкой.
+        let findings = scan("// password = hunter2real", "rs");
+        assert!(!findings.is_empty());
+        assert!(findings[0].context.contains("комментарии"));
+    }
+
+    #[test]
+    fn context_downgrades_findings_in_tests_and_names_function() {
+        let code = "#[cfg(test)]\nmod tests {\nfn check() {\nlet password = \"realpass123\";\n}\n}";
+        let findings = scan(code, "rs");
+        assert!(!findings.is_empty());
+        assert_eq!(findings[0].level, "MEDIUM"); // было HIGH, в тестах ниже
+        assert!(findings[0].context.contains("check()"));
+    }
+
+    #[test]
+    fn understands_english_terms_with_plural_forms() {
+        let terms = find_english_terms(
+            "// check passwords and vulnerabilities before the attack",
+            &[],
+        );
+        let names: Vec<&str> = terms.iter().map(|(en, _)| en.as_str()).collect();
+        assert!(names.contains(&"password"));
+        assert!(names.contains(&"vulnerability"));
+        assert!(names.contains(&"attack"));
     }
 
     #[test]
