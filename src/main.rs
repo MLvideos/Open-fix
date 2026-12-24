@@ -1833,6 +1833,193 @@ fn scan_url(url: &str) -> Result<Vec<Finding>, String> {
     Ok(findings)
 }
 
+
+// ---------------------------------------------------------------------------
+// Настоящий UI, а не только терминал: чёрно-белая страница со скруглёнными
+// панелями, как на рисунке Ивана. Свои работы можно выставлять, чужие —
+// смотреть в галерее. Пока всё локально: работы лежат в ~/.open-fix-works.txt,
+// а чужие работы в галерее — примеры, пока нет общего сервера.
+// ---------------------------------------------------------------------------
+
+#[derive(Clone)]
+struct Work {
+    title: String,
+    author: String,
+    grade: char,
+    score: u32,
+    note: String,
+    own: bool,
+}
+
+fn works_path() -> PathBuf {
+    let home = env::var("HOME").unwrap_or_else(|_| ".".to_string());
+    PathBuf::from(home).join(".open-fix-works.txt")
+}
+
+fn works_parse(text: &str) -> Vec<Work> {
+    text.lines()
+        .filter_map(|line| {
+            let parts: Vec<&str> = line.split('\t').collect();
+            match parts.as_slice() {
+                [title, author, grade, score, note] => Some(Work {
+                    title: title.to_string(),
+                    author: author.to_string(),
+                    grade: grade.chars().next().unwrap_or('?'),
+                    score: score.parse().unwrap_or(0),
+                    note: note.to_string(),
+                    own: true,
+                }),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+fn works_load() -> Vec<Work> {
+    fs::read_to_string(works_path())
+        .map(|text| works_parse(&text))
+        .unwrap_or_default()
+}
+
+fn works_save(works: &[Work]) {
+    let mut out = String::new();
+    for work in works.iter().filter(|w| w.own) {
+        out.push_str(&format!(
+            "{}\t{}\t{}\t{}\t{}\n",
+            work.title.replace('\t', " "),
+            work.author.replace('\t', " "),
+            work.grade,
+            work.score,
+            work.note.replace('\t', " ")
+        ));
+    }
+    let _ = fs::write(works_path(), out);
+}
+
+/// Примеры чужих работ, пока нет общего сервера сообщества.
+fn sample_works() -> Vec<Work> {
+    vec![
+        Work { title: "SafeChat".into(), author: "mira_dev".into(), grade: 'A', score: 94, note: "Чат на Rust, секреты в окружении, CSP на месте.".into(), own: false },
+        Work { title: "OldShop".into(), author: "boris".into(), grade: 'D', score: 45, note: "Магазин на PHP, ищет помощь с SQL-инъекциями.".into(), own: false },
+        Work { title: "PixelGame".into(), author: "anna.codes".into(), grade: 'B', score: 82, note: "Игра на JS, починила XSS после проверки Open Fix.".into(), own: false },
+    ]
+}
+
+fn html_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn work_card(work: &Work) -> String {
+    format!(
+        "<article class=\"card work\"><div class=\"grade\">{}</div><h3>{}</h3><p class=\"author\">{} · {}/100</p><p>{}</p>{}</article>",
+        work.grade,
+        html_escape(&work.title),
+        html_escape(&work.author),
+        work.score,
+        html_escape(&work.note),
+        if work.own { "<span class=\"tag\">моя работа</span>" } else { "<span class=\"tag\">сообщество</span>" }
+    )
+}
+
+/// Страница-отчёт в стиле рисунка: чёрный фон, белые скруглённые панели,
+/// шапка с логотипом, карточки справа.
+fn render_html(findings: &[Finding], root: &Path, works: &[Work]) -> String {
+    let (letter, score) = grade(findings);
+    let filled = (score / 5) as usize;
+    let bar = format!("{}{}", "█".repeat(filled), "░".repeat(20 - filled));
+    let mut cards = String::new();
+    if findings.is_empty() {
+        cards.push_str("<article class=\"card\"><h3>✓ Явных проблем не найдено</h3><p>Хорошая работа!</p></article>");
+    }
+    for finding in findings {
+        cards.push_str(&format!(
+            "<article class=\"card\"><p class=\"level\">[{}] {}:{}</p><h3>{}</h3>{}<p class=\"advice\">Совет: {}</p></article>",
+            finding.level,
+            html_escape(&finding.path.to_string_lossy()),
+            finding.line,
+            html_escape(finding.description),
+            if finding.context.is_empty() {
+                String::new()
+            } else {
+                format!("<p class=\"context\">Контекст: {}</p>", html_escape(&finding.context))
+            },
+            html_escape(finding.advice)
+        ));
+    }
+    let mut gallery = String::new();
+    for work in works {
+        gallery.push_str(&work_card(work));
+    }
+    format!(
+        r#"<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open Fix — отчёт</title>
+<style>
+*{{box-sizing:border-box}} body{{margin:0;background:#000;color:#fff;font-family:system-ui,sans-serif;padding:18px}}
+.shell{{border:4px solid #fff;border-radius:38px;overflow:hidden;max-width:980px;margin:0 auto}}
+header{{display:flex;align-items:center;gap:14px;border-bottom:4px solid #fff;padding:16px 22px}}
+.logo{{font-size:34px}} header h1{{margin:0;letter-spacing:3px}} .noise{{margin-left:auto;opacity:.8}}
+main{{display:grid;grid-template-columns:1fr 1.4fr;gap:18px;padding:22px}}
+@media(max-width:700px){{main{{grid-template-columns:1fr}}}}
+.card{{border:3px solid #fff;border-radius:28px;padding:18px;margin-bottom:16px;background:#000}}
+.grade{{font-size:64px;font-weight:800;line-height:1}} .bar{{font-family:monospace;letter-spacing:2px}}
+.level{{opacity:.75;font-family:monospace}} .advice{{opacity:.9}} .context{{opacity:.7}}
+.tag{{border:2px solid #fff;border-radius:999px;padding:2px 10px;font-size:13px}}
+h2{{letter-spacing:2px}} .author{{opacity:.7}}
+</style></head><body>
+<div class="shell">
+<header><div class="logo">✿</div><h1>OPEN FIX</h1><div class="noise">░▒▓▒░</div></header>
+<main>
+<section>
+<article class="card"><div class="grade">{letter}</div>
+<p class="bar">[{bar}] {score}/100</p>
+<p>{}</p><p>HIGH: {} · MEDIUM: {} · LOW: {}</p>
+<p>Найдено проблем: {}</p></article>
+<article class="card"><h3>🧠 Маленький ИИ</h3>
+<p>Знает уроки C++, Rust, сайтов и английский A1–B1. Учится на каждом скане.</p></article>
+</section>
+<section>{cards}</section>
+</main>
+<section style="padding:0 22px 22px"><h2>Работы сообщества и мои</h2>
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px">{gallery}</div>
+</section>
+</div></body></html>"#,
+        html_escape(&root.to_string_lossy()),
+        findings.iter().filter(|f| f.level == "HIGH").count(),
+        findings.iter().filter(|f| f.level == "MEDIUM").count(),
+        findings.iter().filter(|f| f.level == "LOW").count(),
+        findings.len()
+    )
+}
+
+fn print_works() {
+    let mut works = works_load();
+    works.extend(sample_works());
+    println!("{}", tr("Работы: свои и сообщества (примеры)", "Works: yours and community (samples)"));
+    for work in &works {
+        println!(
+            "  [{} {}/100] {} — {} ({}){}",
+            work.grade,
+            work.score,
+            work.title,
+            work.note,
+            work.author,
+            if work.own { " · моя" } else { "" }
+        );
+    }
+    println!(
+        "{}",
+        tr(
+            "Выставить свою: open-fix --publish \"Название\" путь/к/проекту",
+            "Publish yours: open-fix --publish \"Title\" path/to/project"
+        )
+    );
+}
+
 fn main() -> ExitCode {
     let raw_args: Vec<String> = env::args().skip(1).collect();
     // --lang en / --lang ru / --en : язык интерфейса
@@ -1850,9 +2037,24 @@ fn main() -> ExitCode {
             _ => args.push(arg.clone()),
         }
     }
+    let mut args = args;
+    let mut publish_title: Option<String> = None;
+    if let Some(pos) = args.iter().position(|arg| arg == "--publish") {
+        if pos + 1 < args.len() {
+            publish_title = Some(args[pos + 1].clone());
+            args.drain(pos..=pos + 1);
+        } else {
+            args.remove(pos);
+        }
+    }
+    let web = args.iter().any(|arg| arg == "--web" || arg == "--html");
     let json = args.iter().any(|arg| arg == "--json");
     let tui = args.iter().any(|arg| arg == "--tui");
     let gui = args.iter().any(|arg| arg == "--gui");
+    if args.iter().any(|arg| arg == "--works") {
+        print_works();
+        return ExitCode::SUCCESS;
+    }
     if args.iter().any(|arg| arg == "--quiz") {
         run_quiz();
         return ExitCode::SUCCESS;
@@ -1889,12 +2091,13 @@ fn main() -> ExitCode {
     }
     let paths: Vec<&String> = args
         .iter()
-        .filter(|arg| *arg != "--json" && *arg != "--tui" && *arg != "--gui")
+        .filter(|arg| *arg != "--json" && *arg != "--tui" && *arg != "--gui" && *arg != "--web" && *arg != "--html")
         .collect();
     if paths.len() != 1 {
         println!("{}", tr("Open Fix: проверка C++, Rust и сайтов на проблемы безопасности", "Open Fix: security checks for C++, Rust and websites"));
         println!("{}", tr("Использование: open-fix [--lang en] [--json | --tui | --gui] /путь | файл.exe | https://сайт", "Usage: open-fix [--lang ru] [--json | --tui | --gui] /path | file.exe | https://site"));
-        println!("             open-fix --brain | --teach \"word=перевод\"");
+        println!("             open-fix --brain | --quiz | --works | --word vulnerability");
+        println!("             open-fix --web путь | --publish \"Название\" путь");
         return ExitCode::from(2);
     }
     let root = PathBuf::from(paths[0]);
@@ -1914,6 +2117,32 @@ fn main() -> ExitCode {
         scan_path(&root)
     };
     let brain = brain_learn(&findings);
+    if let Some(title) = &publish_title {
+        let (letter, score) = grade(&findings);
+        let mut works = works_load();
+        works.retain(|w| w.title != *title);
+        works.push(Work {
+            title: title.clone(),
+            author: env::var("USER").unwrap_or_else(|_| "me".to_string()),
+            grade: letter,
+            score,
+            note: format!("{}: {}", tr("Проверено Open Fix, проблем", "Checked by Open Fix, problems"), findings.len()),
+            own: true,
+        });
+        works_save(&works);
+        println!("{} «{title}» [{letter} {score}/100]. {}", tr("Выставил работу", "Published"), tr("Смотреть: open-fix --works", "See: open-fix --works"));
+    }
+    if web {
+        let mut works = works_load();
+        works.extend(sample_works());
+        let html = render_html(&findings, &root, &works);
+        let out = PathBuf::from("open-fix-report.html");
+        match fs::write(&out, html) {
+            Ok(()) => println!("{}: {}", tr("UI готов, открой в браузере", "UI ready, open in browser"), out.display()),
+            Err(error) => println!("{}: {error}", tr("Не смог записать страницу", "Could not write page")),
+        }
+        return if findings.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(1) };
+    }
     if gui {
         run_gui(&findings, &root);
         return if findings.is_empty() {
@@ -2223,6 +2452,18 @@ mod tests {
         sort_findings(&mut findings);
         assert_eq!(findings[0].level, "HIGH");
         assert_eq!(findings[2].level, "LOW");
+    }
+
+    #[test]
+    fn html_report_and_works_gallery_render() {
+        let works = works_parse("MyGame\tivan\tB\t82\tМоя игра\n");
+        assert_eq!(works.len(), 1);
+        assert!(works[0].own);
+        let html = render_html(&[], Path::new("project"), &works);
+        assert!(html.contains("OPEN FIX"));
+        assert!(html.contains("MyGame"));
+        assert!(html.contains("border-radius:38px"));
+        assert_eq!(html_escape("<b>&"), "&lt;b&gt;&amp;");
     }
 
     #[test]

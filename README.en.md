@@ -86,3 +86,18 @@ cargo run -- --word vulnerability     # ask for a translation
 - [ ] Translate finding texts into English
 - [ ] Auto-fixes for simple findings
 - [ ] Member profiles and helper ratings
+
+## UI and community works
+
+Not just a terminal: there is a black-and-white page with rounded panels
+(like the author's sketch), with the grade, finding cards and a works gallery.
+
+```bash
+cargo run -- --web path/to/project       # build open-fix-report.html
+cargo run -- --publish "My game" path    # publish your work
+cargo run -- --works                     # your and others' works
+```
+
+A ready example page is in `web/index.html`. Other people's works are samples
+for now: there is no shared server yet, and your works are stored locally in
+`~/.open-fix-works.txt`.
