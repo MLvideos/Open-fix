@@ -924,15 +924,51 @@ fn print_panel(title: &str, lines: &[String]) {
     println!("│{}│", fit(&noise, WIDTH));
     println!("├{}┤", "─".repeat(WIDTH));
     for line in lines {
-        for wrapped in wrap_text(line, WIDTH - 2) {
+        for part in line.split('\n') {
+        for wrapped in wrap_text(part, WIDTH - 2) {
             println!("│{}│", fit(&format!("  {wrapped}"), WIDTH));
+        }
         }
     }
     println!("╰{}╯", "─".repeat(WIDTH));
     print!("\x1b[0m");
 }
 
-/// Interactive terminal shell: findings list, details and fix advice.
+
+/// A few lines of real code around a finding, with `>` on the bad line.
+/// Used by the terminal shell so it shows *where* the error is, not
+/// only a file name and a number.
+fn code_snippet(root: &Path, finding: &Finding) -> String {
+    let candidates = [
+        finding.path.clone(),
+        root.join(&finding.path),
+        root.parent().map(|p| p.join(&finding.path)).unwrap_or_default(),
+        root.to_path_buf(),
+    ];
+    let path = candidates
+        .into_iter()
+        .find(|candidate| candidate.is_file())
+        .unwrap_or_else(|| finding.path.clone());
+    let Ok(content) = fs::read_to_string(&path) else {
+        return tr("(не смог открыть файл)", "(could not open the file)").to_string();
+    };
+    let lines: Vec<&str> = content.lines().collect();
+    if lines.is_empty() || finding.line == 0 {
+        return String::new();
+    }
+    let start = finding.line.saturating_sub(3);
+    let end = (finding.line + 2).min(lines.len());
+    let mut out = Vec::new();
+    for number in start..=end {
+        let marker = if number == finding.line { ">" } else { " " };
+        let text: String = lines[number - 1].trim_end().chars().take(58).collect();
+        out.push(format!("{marker} {number:>4} | {text}"));
+    }
+    out.join("\n")
+}
+
+/// Interactive terminal shell: findings list, code around the error,
+/// details and fix advice. The graphical window is `--gui`.
 fn run_gui(findings: &[Finding], root: &Path) {
     const PER_PAGE: usize = 8;
     animate_intro();
@@ -968,7 +1004,7 @@ fn run_gui(findings: &[Finding], root: &Path) {
         lines.push(format!("{} {}/{}", tr("Страница", "Page"), page + 1, pages));
         lines.push(tr("Номер — детали и как исправить. n — скролл вниз, p — вверх.", "Number = details and fix. n = scroll down, p = up.").to_string());
         lines.push(tr("q — выйти", "q — quit").to_string());
-        print_panel("OPEN FIX — GUI", &lines);
+        print_panel("OPEN FIX — TERMINAL", &lines);
         print!("> ");
         use std::io::Write;
         let _ = std::io::stdout().flush();
@@ -1000,13 +1036,16 @@ fn run_gui(findings: &[Finding], root: &Path) {
                         format!("{}: {}", tr("Контекст", "Context"), finding.context)
                     },
                     String::new(),
-                    "Что не так:".to_string(),
+                    tr("Код вокруг ошибки:", "Code around the error:").to_string(),
+                    code_snippet(root, finding),
+                    String::new(),
+                    tr("Что не так:", "What is wrong:").to_string(),
                     finding.description.to_string(),
                     String::new(),
-                    "Как исправить:".to_string(),
+                    tr("Как исправить:", "How to fix:").to_string(),
                     finding.advice.to_string(),
                     String::new(),
-                    "Enter — назад к списку".to_string(),
+                    tr("Enter — назад к списку, q — выйти", "Enter = back to list, q = quit").to_string(),
                 ];
                 print_panel(&format!("Находка {number}"), &detail);
                 let mut back = String::new();
@@ -1497,13 +1536,13 @@ fn scan_url(url: &str) -> Result<Vec<Finding>, String> {
 // ---------------------------------------------------------------------------
 
 #[derive(Clone)]
-struct Work {
-    title: String,
-    author: String,
-    grade: char,
-    score: u32,
-    note: String,
-    own: bool,
+pub(crate) struct Work {
+    pub(crate) title: String,
+    pub(crate) author: String,
+    pub(crate) grade: char,
+    pub(crate) score: u32,
+    pub(crate) note: String,
+    pub(crate) own: bool,
 }
 
 fn works_path() -> PathBuf {
@@ -1530,13 +1569,13 @@ fn works_parse(text: &str) -> Vec<Work> {
         .collect()
 }
 
-fn works_load() -> Vec<Work> {
+pub(crate) fn works_load() -> Vec<Work> {
     fs::read_to_string(works_path())
         .map(|text| works_parse(&text))
         .unwrap_or_default()
 }
 
-fn works_save(works: &[Work]) {
+pub(crate) fn works_save(works: &[Work]) {
     let mut out = String::new();
     for work in works.iter().filter(|w| w.own) {
         out.push_str(&format!(
@@ -1552,7 +1591,7 @@ fn works_save(works: &[Work]) {
 }
 
 /// Sample community works until there is a shared server.
-fn sample_works() -> Vec<Work> {
+pub(crate) fn sample_works() -> Vec<Work> {
     vec![
         Work { title: "SafeChat".into(), author: "mira_dev".into(), grade: 'A', score: 94, note: "Rust chat app, secrets in env, CSP in place.".into(), own: false },
         Work { title: "OldShop".into(), author: "boris".into(), grade: 'D', score: 45, note: "PHP shop looking for help with SQL injection.".into(), own: false },

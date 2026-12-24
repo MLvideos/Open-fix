@@ -19,6 +19,7 @@ Open Fix is written in **Rust** with no external dependencies. It checks
   not a decompiler)
 - A security **grade A–F** with a 0–100 score
 - Reports: plain text, JSON, terminal `--tui`, and real GUI `--gui` (browser window) and terminal `--term`
+- GUI (`--gui`): Code tab (real code, bad line highlighted), AI Chat (full chat, reacts to YouTube links), Works (publish your scan), Banks (bank site check), Projects and Settings
   (black-and-white theme, rounded frames, noise animation, `n`/`p` scrolling)
 
 ## Run it
