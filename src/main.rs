@@ -24,6 +24,7 @@ struct Rule {
 const CPP: &[&str] = &["cpp", "cc", "cxx", "hpp", "hh", "h"];
 const RUST: &[&str] = &["rs"];
 const ALL: &[&str] = &[];
+const WEB: &[&str] = &["html", "htm", "js", "ts", "jsx", "tsx", "php"];
 
 const RULES: &[Rule] = &[
     // --- Общие правила ---
@@ -279,11 +280,76 @@ const RULES: &[Rule] = &[
         description: "Пометка о незакрытой проблеме безопасности",
         advice: "Заведи задачу и закрой её до релиза, такие пометки любят забывать.",
     },
+    // --- Сайты: HTML и JavaScript ---
+    Rule {
+        level: "HIGH",
+        extensions: WEB,
+        markers: &["innerhtml =", "innerhtml=", "document.write", "dangerouslysetinnerhtml"],
+        description: "HTML вставляется без очистки — риск XSS (чужой скрипт на странице)",
+        advice: "Вставляй текст через textContent, а HTML очищай библиотекой вроде DOMPurify.",
+    },
+    Rule {
+        level: "HIGH",
+        extensions: WEB,
+        markers: &["eval(", "new function("],
+        description: "eval выполняет строку как код: если строка от пользователя — это взлом",
+        advice: "Не используй eval; разбирай данные через JSON.parse и обычные функции.",
+    },
+    Rule {
+        level: "MEDIUM",
+        extensions: WEB,
+        markers: &["onclick=", "onerror=", "onload="],
+        description: "Скрипт прямо в HTML-атрибуте: мешает защите CSP и легко подменить",
+        advice: "Вешай обработчики из отдельного JS-файла через addEventListener.",
+    },
+    Rule {
+        level: "MEDIUM",
+        extensions: WEB,
+        markers: &["target=\"_blank\"", "target='_blank'"],
+        description: "Ссылка в новой вкладке без rel: чужая страница может подменить твою",
+        advice: "Добавь rel=\"noopener noreferrer\" к таким ссылкам.",
+    },
+    Rule {
+        level: "MEDIUM",
+        extensions: WEB,
+        markers: &["<iframe"],
+        description: "iframe без sandbox: встроенная страница получает много прав",
+        advice: "Добавь sandbox и allow только с нужными разрешениями.",
+    },
+    Rule {
+        level: "HIGH",
+        extensions: WEB,
+        markers: &["localstorage.setitem(\"token", "localstorage.setitem('token", "localstorage.setitem(\"password"],
+        description: "Токен или пароль в localStorage: любой XSS его украдёт",
+        advice: "Храни сессию в httpOnly cookie, недоступной из JavaScript.",
+    },
+    Rule {
+        level: "MEDIUM",
+        extensions: WEB,
+        markers: &["access-control-allow-origin: *", "access-control-allow-origin:*"],
+        description: "CORS открыт для всех сайтов (*)",
+        advice: "Разрешай только свои домены, особенно если есть cookies и авторизация.",
+    },
+    Rule {
+        level: "MEDIUM",
+        extensions: WEB,
+        markers: &["math.random"],
+        description: "Math.random нельзя для токенов и паролей: он предсказуем",
+        advice: "Для секретов используй crypto.getRandomValues().",
+    },
+    Rule {
+        level: "HIGH",
+        extensions: WEB,
+        markers: &["action=\"http://", "src=\"http://", "href=\"http://"],
+        description: "Форма или скрипт грузятся по http: данные можно перехватить и подменить",
+        advice: "Используй только https:// для форм, скриптов и ссылок на своём сайте.",
+    },
 ];
 
 const SKIP_DIRS: &[&str] = &[".git", "target", "node_modules", "build", ".idea"];
 const TEXT_EXTENSIONS: &[&str] = &[
     "cpp", "cc", "cxx", "hpp", "hh", "h", "rs", "toml", "md", "txt", "cfg", "ini", "env",
+    "html", "htm", "js", "ts", "jsx", "tsx", "php", "css",
 ];
 
 struct Finding {
@@ -332,6 +398,18 @@ fn scan_content(content: &str, ext: &str, rel_path: &Path) -> Vec<Finding> {
                 });
             }
         }
+    }
+    // Для HTML-страниц проверяем отсутствие CSP: это не маркер, а наоборот.
+    if (ext == "html" || ext == "htm")
+        && !content.to_lowercase().contains("content-security-policy")
+    {
+        findings.push(Finding {
+            level: "LOW",
+            path: rel_path.to_path_buf(),
+            line: 1,
+            description: "На странице нет Content-Security-Policy (CSP)",
+            advice: "Добавь заголовок или meta CSP: он запрещает чужие скрипты и сильно мешает XSS.",
+        });
     }
     findings
 }
@@ -592,11 +670,171 @@ fn run_gui(findings: &[Finding], root: &Path) {
     println!("Пока! 🦀");
 }
 
+
+// ---------------------------------------------------------------------------
+// Маленький локальный «ИИ»: не нейросеть, а ученик с тетрадкой.
+// В голове у него уроки C++ и английские слова, а после каждого скана он
+// запоминает, какие проблемы встречаются чаще, и учится на твоём коде.
+// Тетрадка лежит дома: ~/.open-fix-brain.txt
+// ---------------------------------------------------------------------------
+
+const CPP_LESSONS: &[&str] = &[
+    "strcpy не проверяет длину — переполнение буфера. Бери std::string.",
+    "system() с чужими данными = выполнение чужих команд.",
+    "Указатель после delete висит в воздухе — ставь nullptr.",
+    "rand() предсказуем, для секретов он не годится.",
+    "SQL склейкой строк = SQL-инъекция. Нужны параметры запроса.",
+];
+
+const ENGLISH_WORDS: &[(&str, &str)] = &[
+    ("vulnerability", "уязвимость"),
+    ("password", "пароль"),
+    ("buffer overflow", "переполнение буфера"),
+    ("injection", "инъекция (подстановка чужого кода/запроса)"),
+    ("encryption", "шифрование"),
+    ("permission", "разрешение / доступ"),
+    ("warning", "предупреждение"),
+    ("fix", "исправление / исправить"),
+];
+
+#[derive(Default)]
+struct Brain {
+    /// Сколько раз встречалась каждая проблема.
+    seen: Vec<(String, u32)>,
+    /// Английские слова, которым его научил пользователь.
+    words: Vec<(String, String)>,
+}
+
+fn brain_path() -> PathBuf {
+    let home = env::var("HOME").unwrap_or_else(|_| ".".to_string());
+    PathBuf::from(home).join(".open-fix-brain.txt")
+}
+
+fn brain_parse(text: &str) -> Brain {
+    let mut brain = Brain::default();
+    for line in text.lines() {
+        let parts: Vec<&str> = line.split('\t').collect();
+        match parts.as_slice() {
+            ["seen", count, description] => {
+                if let Ok(count) = count.parse() {
+                    brain.seen.push((description.to_string(), count));
+                }
+            }
+            ["word", english, translation] => {
+                brain.words.push((english.to_string(), translation.to_string()));
+            }
+            _ => {}
+        }
+    }
+    brain
+}
+
+fn brain_serialize(brain: &Brain) -> String {
+    let mut out = String::new();
+    for (description, count) in &brain.seen {
+        out.push_str(&format!("seen\t{count}\t{description}\n"));
+    }
+    for (english, translation) in &brain.words {
+        out.push_str(&format!("word\t{english}\t{translation}\n"));
+    }
+    out
+}
+
+fn brain_load() -> Brain {
+    fs::read_to_string(brain_path())
+        .map(|text| brain_parse(&text))
+        .unwrap_or_default()
+}
+
+fn brain_save(brain: &Brain) {
+    let _ = fs::write(brain_path(), brain_serialize(brain));
+}
+
+/// Учится на результатах скана: считает, что встречается чаще всего.
+fn brain_learn(findings: &[Finding]) -> Brain {
+    let mut brain = brain_load();
+    for finding in findings {
+        if let Some(entry) = brain
+            .seen
+            .iter_mut()
+            .find(|(description, _)| description == finding.description)
+        {
+            entry.1 += 1;
+        } else {
+            brain.seen.push((finding.description.to_string(), 1));
+        }
+    }
+    brain.seen.sort_by(|a, b| b.1.cmp(&a.1));
+    brain_save(&brain);
+    brain
+}
+
+fn brain_tip(brain: &Brain) -> Option<String> {
+    brain.seen.first().map(|(description, count)| {
+        format!("🧠 Маленький ИИ запомнил: чаще всего встречается «{description}» ({count} раз).")
+    })
+}
+
+fn print_brain() {
+    let brain = brain_load();
+    println!("🧠 Маленький локальный ИИ Open Fix");
+    println!("Тетрадка: {}", brain_path().display());
+    println!("\nУроки C++ в его голове:");
+    for lesson in CPP_LESSONS {
+        println!("  • {lesson}");
+    }
+    println!("\nАнглийский, который он уже знает:");
+    for (english, translation) in ENGLISH_WORDS {
+        println!("  • {english} — {translation}");
+    }
+    for (english, translation) in &brain.words {
+        println!("  • {english} — {translation} (научил ты)");
+    }
+    println!("\nНаучить новому слову: open-fix --teach \"exploit=эксплойт\"");
+    if brain.seen.is_empty() {
+        println!("\nПока он ничему не научился на коде: запусти скан проекта.");
+    } else {
+        println!("\nЧему научился на твоём коде (что встречается чаще):");
+        for (description, count) in brain.seen.iter().take(5) {
+            println!("  • {count} раз: {description}");
+        }
+    }
+}
+
+fn brain_teach(pair: &str) -> bool {
+    let Some((english, translation)) = pair.split_once('=') else {
+        return false;
+    };
+    let english = english.trim().replace('\t', " ");
+    let translation = translation.trim().replace('\t', " ");
+    if english.is_empty() || translation.is_empty() {
+        return false;
+    }
+    let mut brain = brain_load();
+    brain.words.retain(|(word, _)| word != &english);
+    brain.words.push((english.clone(), translation.clone()));
+    brain_save(&brain);
+    println!("🧠 Запомнил: {english} — {translation}. Thank you!");
+    true
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let json = args.iter().any(|arg| arg == "--json");
     let tui = args.iter().any(|arg| arg == "--tui");
     let gui = args.iter().any(|arg| arg == "--gui");
+    if args.iter().any(|arg| arg == "--brain") {
+        print_brain();
+        return ExitCode::SUCCESS;
+    }
+    if args.iter().any(|arg| arg == "--teach") {
+        let pair: Vec<&String> = args.iter().filter(|arg| *arg != "--teach").collect();
+        if pair.len() == 1 && brain_teach(pair[0]) {
+            return ExitCode::SUCCESS;
+        }
+        println!("Использование: open-fix --teach \"exploit=эксплойт\"");
+        return ExitCode::from(2);
+    }
     let paths: Vec<&String> = args
         .iter()
         .filter(|arg| *arg != "--json" && *arg != "--tui" && *arg != "--gui")
@@ -604,6 +842,7 @@ fn main() -> ExitCode {
     if paths.len() != 1 {
         println!("Open Fix: проверка C++ и Rust проектов на проблемы безопасности");
         println!("Использование: open-fix [--json | --tui | --gui] /путь/к/проекту-или-файлу.exe");
+        println!("             open-fix --brain | --teach \"word=перевод\"");
         return ExitCode::from(2);
     }
     let root = PathBuf::from(paths[0]);
@@ -612,6 +851,7 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     let findings = scan_path(&root);
+    let brain = brain_learn(&findings);
     if gui {
         run_gui(&findings, &root);
         return if findings.is_empty() {
@@ -650,6 +890,9 @@ fn main() -> ExitCode {
             finding.description
         );
         println!("       Совет: {}", finding.advice);
+    }
+    if let Some(tip) = brain_tip(&brain) {
+        println!("\n{tip}");
     }
     ExitCode::from(1)
 }
@@ -740,6 +983,24 @@ mod tests {
         assert!(strings.iter().any(|s| s == "hello world"));
         assert!(strings.iter().any(|s| s.contains("password")));
         assert!(!strings.iter().any(|s| s == "ab"));
+    }
+
+    #[test]
+    fn finds_xss_and_missing_csp_in_html() {
+        let html = "<html><body><div id=x></div><script>el.innerHTML = name;</script></body></html>";
+        let findings = scan(html, "html");
+        assert!(findings.iter().any(|f| f.description.contains("XSS")));
+        assert!(findings.iter().any(|f| f.description.contains("CSP")));
+    }
+
+    #[test]
+    fn brain_remembers_words_and_counts() {
+        let mut brain = Brain::default();
+        brain.seen.push(("SQL-инъекция".to_string(), 3));
+        brain.words.push(("exploit".to_string(), "эксплойт".to_string()));
+        let restored = brain_parse(&brain_serialize(&brain));
+        assert_eq!(restored.seen[0].1, 3);
+        assert_eq!(restored.words[0].0, "exploit");
     }
 
     #[test]
